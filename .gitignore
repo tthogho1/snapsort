@@ -1,0 +1,40 @@
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.iml
+
+# Claude Code (local only)
+.claude/settings.local.json
+
+# Node / React Native
+node_modules/
+npm-debug.log*
+yarn-error.log
+.metro-health-check*
+coverage/
+
+# Android / Gradle
+.gradle/
+build/
+local.properties
+*.keystore
+!debug.keystore
+*.jks
+android/app/release/
+android/.cxx/
+android/app/.cxx/
+
+# Python (tools/export_model.py)
+__pycache__/
+.venv/
+venv/
+*.pt
+runs/
+
+# Secrets
+.env
+.env.*
+
+# Early draft spec (superseded by docs/specs)
+doc/
