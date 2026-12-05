@@ -1,0 +1,19 @@
+appId: com.snapsort
+name: ST-LAUNCH-003 一度終了して起動し直しても同じ表示になる
+tags:
+  - system
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/assert-model-info.yaml
+
+# 1 回目の終了 → 起動し直し
+- stopApp
+- launchApp
+- runFlow: ../subflows/assert-model-info.yaml
+
+# 2 回目の終了 → 起動し直し
+- stopApp
+- launchApp
+- runFlow: ../subflows/assert-model-info.yaml
+- takeScreenshot: ST-LAUNCH-003_END

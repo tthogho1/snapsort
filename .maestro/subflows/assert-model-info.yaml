@@ -1,0 +1,19 @@
+appId: com.snapsort
+---
+# モデル情報（正常表示）が出ていることを確認する共通手順。
+# デバッグビルドは Metro からバンドルを読むため、待機は長め（固定待ちは使わない）。
+- extendedWaitUntil:
+    visible:
+      id: model-info
+    timeout: 30000
+- assertVisible: "モデル: yolo26n-coco@1"
+- assertVisible: "クラス数: 80"
+- assertVisible: "入力サイズ: 640"
+# 小数表記になっていない
+- assertNotVisible: "クラス数: 80\\.0"
+- assertNotVisible: "入力サイズ: 640\\.0"
+# エラー表示・読み込み中のまま止まっていない
+- assertNotVisible:
+    id: model-error
+- assertNotVisible: ".*取得できませんでした.*"
+- assertNotVisible: "モデル情報を読み込んでいます…"

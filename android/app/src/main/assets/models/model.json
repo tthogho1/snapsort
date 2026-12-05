@@ -1,0 +1,10 @@
+{
+  "name": "yolo26n-coco",
+  "version": "1",
+  "modelFile": "yolo26n.tflite",
+  "labelsFile": "labels.txt",
+  "inputSize": 640,
+  "inputLayout": "NCHW",
+  "outputFormat": "end2end_xyxy_conf_cls",
+  "maxDetections": 300
+}

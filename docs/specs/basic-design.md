@@ -78,11 +78,11 @@ graph TB
 
 | コンポーネント | 製品・技術 | バージョン | 役割 |
 | --- | --- | --- | --- |
-| UI フレームワーク | React Native（New Architecture） | 作成時点の最新安定版 | 画面描画・状態表示 |
+| UI フレームワーク | React Native（New Architecture） | 0.88.1 | 画面描画・状態表示 |
 | JS エンジン | Hermes | RN 同梱 | JS 実行 |
-| ネイティブ言語 | Kotlin | 2.x | ネイティブ処理全般 |
+| ネイティブ言語 | Kotlin | 2.4.10（RN 0.88 の既定は 2.2.0。LiteRT 2.x が Kotlin 2.4 でビルドされているため引き上げた） | ネイティブ処理全般 |
 | カメラ | CameraX（core / camera2 / lifecycle / view） | 1.4 系以降 | プレビュー・静止画撮影（ImageCapture） |
-| 推論エンジン | LiteRT（CPU。GPU Delegate は任意） | 1.x 系以降 | YOLO26n の推論 |
+| 推論エンジン | LiteRT（`com.google.ai.edge.litert:litert`。CPU。GPU Delegate は任意） | 2.4.1 | YOLO26n の推論（`org.tensorflow.lite.Interpreter` API を使う） |
 | フォルダアクセス | Storage Access Framework（`ACTION_OPEN_DOCUMENT_TREE`、DocumentFile） | AndroidX | 選んだフォルダの永続的な読み書き権限 |
 | バックグラウンド実行 | WorkManager（フォアグラウンドワーカー） | 2.9 系以降 | 一括処理 |
 | 端末内 DB | Room（SQLite） | 2.6 系以降 | 処理記録 |
@@ -90,7 +90,7 @@ graph TB
 | AWS SDK | AWS SDK for Kotlin（`cognitoidentity`、`s3`） | 1.x | 一時認証情報の取得・S3 送信 |
 | 画像メタ情報 | AndroidX ExifInterface | 1.3 系以降 | 撮影日時・回転情報の取得 |
 | 並列実行 | Kotlin Coroutines | 1.8 系以降 | 推論・送信を UI スレッドから分離 |
-| 実行環境 | Android | minSdk 26 / targetSdk 35 以降 | 64bit 端末（arm64-v8a を優先） |
+| 実行環境 | Android | minSdk 26 / compileSdk 37 / targetSdk 36（RN 0.88 の雛形に合わせた） | 64bit 端末（arm64-v8a を優先） |
 
 ### 1-3. ネットワーク構成
 
@@ -135,7 +135,7 @@ graph LR
 | 言語 | TypeScript 5 / Kotlin 2 | |
 | UI | React Native（New Architecture 有効） | `newArchEnabled=true`。画面遷移は React Navigation（下部タブ） |
 | ネイティブ | Kotlin + CameraX + LiteRT + SAF + WorkManager | |
-| 推論モデル | YOLO26n 検出モデル（COCO 80 クラス）。LiteRT 形式・FP32（NMS 不要の出力） | Ultralytics `model.export(format="litert")`。ファイルを小さくしたい場合は w8a32 にする |
+| 推論モデル | YOLO26n 検出モデル（COCO 80 クラス）。LiteRT 形式・FP32（NMS 不要の出力） | Ultralytics `model.export(format="litert", nms=False)`（`tools/export_model.py`）。`nms=False` を付けないと NMS が必要な生の出力になる。ファイルを小さくしたい場合は w8a32 にする |
 | 端末内データ | Room（処理記録）／DataStore（設定） | |
 | クラウド | Amazon S3、Amazon Cognito ID プール（ゲストアクセス）、IAM | 専用サーバーはなし |
 | AWS 連携 | AWS SDK for Kotlin（`cognitoidentity`、`s3`） | |
@@ -354,7 +354,8 @@ flowchart LR
 #### FILE-01: モデル一式
 
 - **`yolo26n.tflite`**
-  - Ultralytics の `YOLO("yolo26n.pt").export(format="litert")` で作る（FP32。NMS 不要の出力）。
+  - Ultralytics の `YOLO("yolo26n.pt").export(format="litert", nms=False)` で作る（FP32。NMS 不要の出力）。手順は `tools/export_model.py` にまとめてある。
+  - `nms=False` を省くと、出力が NMS 前の生の形（`[1, 84, 8400]`）になるので注意する。
   - APK 内では非圧縮にする（`androidResources.noCompress += "tflite"`）。メモリマップで読み込む。
 - **`labels.txt`**: 1 行 1 クラス。行番号がクラス ID（0 始まり）に対応する。COCO 80 クラス。
 - **`model.json`**: モデルの入出力仕様を外出しする。差し替え時はこれを書き換える。
@@ -372,9 +373,10 @@ flowchart LR
   }
   ```
 
-  - `inputLayout`・`outputFormat` は、実際に書き出したモデルのテンソル形状を確認して確定する。資料上の想定は、入力 `(1,3,640,640)`、出力 `(1,300,6)`。
-  - 確定した値は詳細設計に記載する。
-- **起動時の検証**: 読み込み時に、`model.json` とテンソルの形状・ラベル数が一致するかを検証する。一致しなければ、推論を使う処理を `MODEL_INVALID` で止める。
+  - 実物で確認した値（2026-12-05）: 入力 `[1, 3, 640, 640]` float32（NCHW）、出力 `[1, 300, 6]` float32（`x1, y1, x2, y2, score, classId`）。
+  - bbox はピクセル単位（0〜640）で、0〜1 に正規化された値ではない。分類には bbox を使わないため影響はない。
+- **起動時の検証**: 読み込み時に、`model.json` とテンソルの形状が一致するか、ラベル一覧が妥当か（空でない・`unknown` を含まない）を検証する。問題があれば、推論を使う処理を `MODEL_INVALID` で止める。
+  - NMS 不要の出力ではテンソルからクラス数を読み取れないため、ラベル数とモデルのクラス数の一致は検証しない。ラベルの範囲外のクラス ID は、推論のたびに捨てる。
 
 #### FILE-03: S3 送信オブジェクト
 

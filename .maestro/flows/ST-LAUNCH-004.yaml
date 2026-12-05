@@ -1,0 +1,20 @@
+appId: com.snapsort
+name: ST-LAUNCH-004 別のアプリへ切り替えて戻っても表示が保たれる
+tags:
+  - system
+---
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/assert-model-info.yaml
+
+# ホームボタンで裏に回す
+- pressKey: home
+# 数秒待つ（固定 sleep の代わりに animation 待ちの上限 3 秒を使う）
+- waitForAnimationToEnd:
+    timeout: 3000
+# 「最近使ったアプリから戻る」の代替: プロセスを止めずに前面へ戻す（stopApp: false）
+- launchApp:
+    stopApp: false
+
+- runFlow: ../subflows/assert-model-info.yaml
+- takeScreenshot: ST-LAUNCH-004_END

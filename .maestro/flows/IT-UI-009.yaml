@@ -1,0 +1,52 @@
+appId: com.snapsort
+name: IT-UI-009 起動からモデル情報表示までの時間（参考値・合否は表示の有無のみ）
+tags:
+  - integration
+---
+# 3 回コールドスタートし、起動開始から model-info 表示までの ms をログ出力する。
+# 計測値は Maestro のログ（"IT-UI-009 run=N elapsedMs=..."）に出る。中央値・最大値も出力する。
+# 時間そのものでは合否判定しない（エミュレータでは参考値）。表示されなければ失敗。
+- stopApp
+- evalScript: ${output.t0 = Date.now()}
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: model-info
+    timeout: 30000
+- evalScript: |
+    ${
+      output.d1 = Date.now() - output.t0;
+      console.log('IT-UI-009 run=1 elapsedMs=' + output.d1);
+    }
+
+- stopApp
+- evalScript: ${output.t0 = Date.now()}
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: model-info
+    timeout: 30000
+- evalScript: |
+    ${
+      output.d2 = Date.now() - output.t0;
+      console.log('IT-UI-009 run=2 elapsedMs=' + output.d2);
+    }
+
+- stopApp
+- evalScript: ${output.t0 = Date.now()}
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: model-info
+    timeout: 30000
+- evalScript: |
+    ${
+      output.d3 = Date.now() - output.t0;
+      var s = [Number(output.d1), Number(output.d2), Number(output.d3)].sort(function (a, b) { return a - b; });
+      console.log('IT-UI-009 run=3 elapsedMs=' + output.d3);
+      console.log('IT-UI-009 median=' + s[1] + 'ms max=' + s[2] + 'ms');
+    }
+- takeScreenshot: IT-UI-009_END

@@ -1,0 +1,10 @@
+appId: com.snapsort
+name: ST-LAUNCH-001 起動するとモデル情報が表示される
+tags:
+  - system
+---
+- launchApp:
+    clearState: true
+- assertVisible: "snapsort"
+- runFlow: ../subflows/assert-model-info.yaml
+- takeScreenshot: ST-LAUNCH-001_END

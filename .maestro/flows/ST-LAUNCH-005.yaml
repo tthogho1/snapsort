@@ -1,0 +1,22 @@
+appId: com.snapsort
+name: ST-LAUNCH-005 起動から 1 秒以内にモデル情報が表示される
+tags:
+  - system
+---
+# 期待値（1 秒以内）は緩めない。エミュレータ＋Metro で超過した場合は、仕様書の補足どおり
+# 実機で再確認して判断する（参考値）。経過時間はログにも出力する。
+- stopApp
+- evalScript: ${output.t0 = Date.now()}
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: model-info
+    timeout: 1000
+- evalScript: ${console.log('ST-LAUNCH-005 elapsedMs=' + (Date.now() - output.t0))}
+- assertVisible: "モデル: yolo26n-coco@1"
+- assertVisible: "クラス数: 80"
+- assertVisible: "入力サイズ: 640"
+- assertNotVisible:
+    id: model-error
+- takeScreenshot: ST-LAUNCH-005_END

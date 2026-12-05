@@ -38,3 +38,24 @@ runs/
 
 # Early draft spec (superseded by docs/specs)
 doc/
+
+# From React Native template
+*.hprof
+.kotlin/
+*.jsbundle
+**/fastlane/report.xml
+**/fastlane/Preview.html
+**/fastlane/screenshots
+**/fastlane/test_output
+.yarn/*
+
+# Model export artifacts (tools/)
+tools/*_saved_model/
+tools/*.tflite
+tools/export_report.json
+tools/yolo26n*
+
+# Test reports
+reports/
+.maestro/reports/
+.maestro/evidence/

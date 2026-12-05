@@ -293,10 +293,13 @@ snapsort/
 │       │       │                SettingsRepository, Settings
 │       │       ├── settings/    SettingsValidator
 │       │       └── common/      ErrorCode, AppException, AppLogger, Clock, IdGenerator, ServiceLocator
+│       │                        （ErrorCode の JS へ渡す文字列は enum 名そのもの: `ErrorCode.code == name`）
 │       ├── test/java/com/snapsort/        # junit（JVM 上）
 │       └── androidTest/java/com/snapsort/ # android-instrumented（端末上）
 ├── .maestro/                              # Maestro フロー
-├── tools/export_model.py                  # Ultralytics でのモデル書き出し手順（開発時のみ使う）
+├── tools/export_model.py / pyproject.toml # Ultralytics でのモデル書き出し（uv・Python 3.12。開発時のみ使う）
+│                                          # 書き出し後、model.json と実物の形状の一致を検査する
+├── jest.config.js / jest.setup.js         # jest（safe-area-context のモック等の共通設定）
 └── .github/workflows/android.yml
 ```
 
@@ -490,7 +493,7 @@ classDiagram
 | SafFolderAccess | pipeline/ | SAF 操作（権限確認、ファイル作成、ストリーム、削除）をまとめる | ContentResolver |
 | ImageLoader | pipeline/ | 縮小デコード、EXIF 回転、撮影日時の取得 | BitmapFactory / ImageDecoder, ExifInterface |
 | ModelConfig | inference/ | `model.json` のデータクラスと JSON の解析（純粋な Kotlin） | kotlinx.serialization |
-| ModelLoader | inference/ | assets からモデル・ラベル・設定を読み、テンソル形状を検証する | Interpreter, ModelConfig |
+| ModelLoader | inference/ | assets からモデル・ラベル・設定を読み、テンソル形状を検証する。Interpreter の生成は差し替え可能な関数（`interpreterFactory`、既定は本物の Interpreter）を通す（JVM の単体テストでは LiteRT のネイティブを読めないため）。生成に失敗したらファイル名付きで `MODEL_INVALID` | Interpreter, ModelConfig |
 | YoloClassifier | inference/ | 前処理→推論→出力解析→ラベル決定。バッファを再利用する | Letterbox, YoloOutputParser, LabelDecider |
 | Letterbox | inference/ | 640×640 のレターボックス（埋める値は 114/255）。NCHW / NHWC で float32 に書き込む | Bitmap |
 | YoloOutputParser | inference/ | 出力テンソルを `RawDetection(classId, score)` の列に変換する（純粋な Kotlin） | — |
@@ -947,11 +950,12 @@ export default codegenNativeComponent<NativeProps>('SnapCameraView');
 
 | 項目 | 内容 |
 | --- | --- |
-| 取得方法 | `tools/export_model.py`: `YOLO("yolo26n.pt").export(format="litert", imgsz=640)`（FP32）。生成物を `assets/models/yolo26n.tflite` に置き、Git LFS で管理する |
-| 入力（想定） | `[1, 3, 640, 640]` float32 RGB 0〜1（`inputLayout=NCHW`）。**書き出した実物で、形状とレイアウトを必ず確認する**。`[1, 640, 640, 3]` なら `NHWC` と記載する |
-| 出力（想定） | `[1, 300, 6]` float32: `x1, y1, x2, y2, score, classId`（`outputFormat=end2end_xyxy_conf_cls`）。実物で確認する |
-| 起動時の検証 | `ModelLoader` で、入力の形状と `inputSize`・`inputLayout` が一致すること、出力の形状が `[1, maxDetections, 6]` であること、`labels.txt` の行数がモデルのクラス数（80）と一致することを確かめる。不一致なら `MODEL_INVALID` |
-| ランタイム | LiteRT の Interpreter（CPU、`numThreads=4`）。XNNPACK は既定で有効 |
+| 取得方法 | `tools/` で `uv run python export_model.py` を実行する。中身は `YOLO("yolo26n.pt").export(format="litert", imgsz=640, nms=False)`（FP32）。生成物を `assets/models/yolo26n.tflite` と `labels.txt` に置き（Git LFS で管理する）、`model.json` と形状が一致するかを検査する。<br>注意: `nms=False` を省くと、出力は NMS 前の `[1, 84, 8400]` になる。torch 2.14 と torchao 0.18 の組み合わせでは、`litert_torch` を先に import しないと書き出しが失敗するため、スクリプト内で対処している |
+| 入力（確定） | `[1, 3, 640, 640]` float32 RGB 0〜1（`inputLayout=NCHW`）。2026-12-05 に実物で確認した |
+| 出力（確定） | `[1, 300, 6]` float32: `x1, y1, x2, y2, score, classId`（`outputFormat=end2end_xyxy_conf_cls`）。bbox はピクセル単位（0〜640）。classId は float で返るため丸めて使う。2026-12-05 に実物で確認した。<br>Python での確認結果: バスの画像 → `bus` 0.925、人物の画像 → `person` 0.90 |
+| 起動時の検証 | `ModelLoader` で、次の 3 点を確かめる。不一致なら `MODEL_INVALID`。<br>・入力の形状と dtype が、`inputSize`・`inputLayout`・FLOAT32 と一致する<br>・出力の形状が `[1, maxDetections, 6]`（FLOAT32）である<br>・`labels.txt` が空でなく、空行も `unknown` も含まない<br>NMS 不要の出力ではテンソルからクラス数を読み取れないため、ラベル数とクラス数の一致は検証しない。ラベル範囲外のクラス ID は、`YoloOutputParser` で行ごとに捨てる |
+| `model.json` の値の検証 | `ModelConfig.parse` で次を確かめる。違反すれば `MODEL_INVALID`。<br>・未知のキーは許さない<br>・`name`・`version` は空白だけでない<br>・`modelFile`・`labelsFile` は assets/models 直下のファイル名（空でなく、`..`・`/`・`\` を含まない）<br>・`inputSize`・`maxDetections` は JSON の数値（`"640"` のような文字列は許さない。2026-12-05 利用者決定）<br>・`inputSize` は 32〜4096<br>・`maxDetections` は 1〜10000<br>・`inputLayout` は `NCHW` / `NHWC`、`outputFormat` は `end2end_xyxy_conf_cls` |
+| ランタイム | LiteRT 2.4.1 の Interpreter（`org.tensorflow.lite.Interpreter`。CPU、`numThreads=4`）。XNNPACK は既定で有効。LiteRT 2.x は Kotlin 2.4 でビルドされているため、アプリの Kotlin も 2.4.10 にしている |
 | **ライセンス** | Ultralytics YOLO26 は **AGPL-3.0**。**アプリのソースコードを AGPL-3.0 で公開する方針に決定した**（U-01、2026-12-05）。リポジトリのルートに `LICENSE`（AGPL-3.0 の全文）を置く。アプリの設定画面（モデル情報の欄）に、ライセンス名（AGPL-3.0）とソースコードの公開先 URL（`https://github.com/tthogho1/snapsort`）を表示する。依存ライブラリのライセンスが AGPL-3.0 と両立するかを、配布前に確認する |
 
 ---
@@ -997,13 +1001,15 @@ basic-design 2-2 のとおり（下部タブ: `Home` / `Camera` / `Settings`。�
 | `S3Uploader`, `CognitoCredentialsProvider` | 再試行の回数、ExpiredToken で 1 回だけ再取得、ID の再取得、キャッシュの期限（SDK クライアントは MockK で置き換える） | junit |
 | `PhotoProcessor`, `BatchWorker` | 対象の絞り込み（UPLOADED を除く）、分類済み FAILED の再送で推論を省くこと、1 枚の失敗で処理全体が続くこと、取り消し、件数の集計 | junit（Robolectric + `TestListenableWorkerBuilder`）、android-instrumented |
 | `ImageLoader`, `Letterbox` | 縮小率、EXIF 回転、破損ファイル、PNG / HEIC | junit（Robolectric）、android-instrumented |
-| `YoloClassifier` + 実モデル | テスト画像（犬・人・何も写っていない画像）で、期待するラベルや `unknown` になること、1 枚 1 秒以内 | android-instrumented |
+| `YoloClassifier` + 実モデル | テスト画像（バス・人物・何も写っていない画像）で、期待するラベル（`bus`・`person`・`unknown`）になること、1 枚 1 秒以内 | android-instrumented |
 | Room の DAO / マイグレーション | 一意制約、upsert、状態遷移、古い実行記録の削除 | android-instrumented |
 | SAF / 撮影保存 | 連番の付与、撮影失敗時に空ファイルを消すこと | android-instrumented |
 | RN 画面・フック | 設定不足時の案内、ボタンの有効・無効、進捗の表示、エラーコードから文言への変換、入力エラーの表示 | jest（TurboModule はモック） |
 | 一連の操作 | 設定→撮影→一括処理→完了表示、再起動後の再送、中断 | Maestro（検証用バケット・ID プールを使う） |
 
-- **テスト用データ**: `android/app/src/androidTest/assets/images/` に、犬・人・空・破損 JPEG・EXIF 回転付きの画像を置く。
+- **テスト用データ**: `android/app/src/androidTest/assets/images/` に置く（Git LFS）。
+  - 配置済み: `bus.jpg`（期待値 `bus`）、`person.jpg`（期待値 `person`）、`empty.jpg`（無地。期待値 `unknown`）。`bus.jpg` と `person.jpg` は Ultralytics 付属の画像（AGPL-3.0）。
+  - 追加予定: 破損 JPEG、EXIF 回転付きの画像。
 - **S3 の検証**: Maestro では、検証用バケットに送ったキーを、テスト後に AWS CLI（運用者の権限）で確認・削除する。
 
 ---
@@ -1013,6 +1019,6 @@ basic-design 2-2 のとおり（下部タブ: `Home` / `Camera` / `Settings`。�
 | No | 事項 | 本書での扱い | 確認先 |
 | --- | --- | --- | --- |
 | U-01 | YOLO26 の AGPL-3.0 ライセンスへの対応 | **決定済み**: ソースコードを AGPL-3.0 で公開する（6-6）。公開先は `https://github.com/tthogho1/snapsort` | 利用者（プロダクトオーナー） |
-| U-02 | YOLO26n を書き出した実物のテンソル形状・レイアウト | 想定値で設計した。`model.json` で吸収する | 実装の初期作業で確認する |
+| U-02 | YOLO26n を書き出した実物のテンソル形状・レイアウト | **解決済み（2026-12-05）**: 入力 `[1,3,640,640]` NCHW、出力 `[1,300,6]`（`nms=False` で書き出した場合）。6-6 に反映した | — |
 | U-03 | AWS SDK for Kotlin を Android（minSdk 26）で使うときの依存設定と APK サイズ | 実装の初期に検証する。問題があれば、Cognito と S3 の REST を OkHttp と SigV4 で自前実装する案に切り替える | 実装の初期作業で確認する |
 | U-04 | SAF の `SIZE` が取得できないプロバイダーでの送信方法 | 6-3 のとおり、長さを数えてから送る | 実装時 |

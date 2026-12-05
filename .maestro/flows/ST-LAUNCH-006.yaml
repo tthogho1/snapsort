@@ -1,0 +1,25 @@
+appId: com.snapsort
+name: ST-LAUNCH-006 ネットワークがない状態でも起動し、モデル情報が表示される
+tags:
+  - system
+# 途中で失敗しても機内モードを必ず元へ戻す（仕様書 4 章）
+onFlowComplete:
+  - setAirplaneMode: disabled
+---
+# 機内モードで再起動するとデバッグビルドは Metro に届かない恐れがあるため、
+# 先にバンドルを読み込んだ状態（初回起動）を作ってから機内モードにする。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/assert-model-info.yaml
+
+# 機内モードにして、アプリを完全終了 → 再起動
+- setAirplaneMode: enabled
+- stopApp
+- launchApp
+
+- runFlow: ../subflows/assert-model-info.yaml
+- assertNotVisible: ".*(ネットワーク|通信|network|Network).*"
+- takeScreenshot: ST-LAUNCH-006_END
+
+# 機内モードを元に戻す
+- setAirplaneMode: disabled

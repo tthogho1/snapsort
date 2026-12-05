@@ -1,0 +1,221 @@
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "org.jetbrains.kotlin.plugin.serialization"
+apply plugin: "com.facebook.react"
+
+/**
+ * This is the configuration block to customize your React Native Android app.
+ * By default you don't need to apply any configuration, just uncomment the lines you need.
+ */
+react {
+    /* Folders */
+    //   The root of your project, i.e. where "package.json" lives. Default is '../..'
+    // root = file("../../")
+    //   The folder where the react-native NPM package is. Default is ../../node_modules/react-native
+    // reactNativeDir = file("../../node_modules/react-native")
+    //   The folder where the react-native Codegen package is. Default is ../../node_modules/@react-native/codegen
+    // codegenDir = file("../../node_modules/@react-native/codegen")
+    //   The cli.js file which is the React Native CLI entrypoint. Default is ../../node_modules/react-native/cli.js
+    // cliFile = file("../../node_modules/react-native/cli.js")
+
+    /* Variants */
+    //   The list of variants to that are debuggable. For those we're going to
+    //   skip the bundling of the JS bundle and the assets. Default is "debug", "debugOptimized".
+    //   If you add flavors like lite, prod, etc. you'll have to list your debuggableVariants.
+    // debuggableVariants = ["liteDebug", "liteDebugOptimized", "prodDebug", "prodDebugOptimized"]
+
+    /* Bundling */
+    //   A list containing the node command and its flags. Default is just 'node'.
+    // nodeExecutableAndArgs = ["node"]
+    //
+    //   The command to run when bundling. By default is 'bundle'
+    // bundleCommand = "ram-bundle"
+    //
+    //   The path to the CLI configuration file. Default is empty.
+    // bundleConfig = file(../rn-cli.config.js)
+    //
+    //   The name of the generated asset file containing your JS bundle
+    // bundleAssetName = "MyApplication.android.bundle"
+    //
+    //   The entry file for bundle generation. Default is 'index.android.js' or 'index.js'
+    // entryFile = file("../js/MyApplication.android.js")
+    //
+    //   A list of extra flags to pass to the 'bundle' commands.
+    //   See https://github.com/react-native-community/cli/blob/main/docs/commands.md#bundle
+    // extraPackagerArgs = []
+
+    /* Hermes Commands */
+    //   The hermes compiler command to run. By default it is 'hermesc'
+    // hermesCommand = "$rootDir/my-custom-hermesc/bin/hermesc"
+    //
+    //   The list of flags to pass to the Hermes compiler. By default is "-O", "-output-source-map"
+    // hermesFlags = ["-O", "-output-source-map"]
+
+    /* Autolinking */
+    autolinkLibrariesWithApp()
+}
+
+/**
+ * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
+ */
+def enableProguardInReleaseBuilds = false
+
+/**
+ * The preferred build flavor of JavaScriptCore (JSC)
+ *
+ * For example, to use the international variant, you can use:
+ * `def jscFlavor = io.github.react-native-community:jsc-android-intl:2026004.+`
+ *
+ * The international variant includes ICU i18n library and necessary data
+ * allowing to use e.g. `Date.toLocaleString` and `String.localeCompare` that
+ * give correct results when using with locales other than en-US. Note that
+ * this variant is about 6MiB larger per architecture than default.
+ */
+def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
+
+/**
+ * android-instrumented: invalid model sets for IT-MDL-006..013 are generated at build time from the real
+ * model in src/main/assets/models (nothing large is committed). Output goes to build/generated/modelFixtures
+ * and is added to the androidTest assets as `models-invalid-<id>/`.
+ */
+def modelFixturesRoot = new File(buildDir, "generated/modelFixtures/assets")
+def generateModelFixtures = tasks.register("generateModelFixtures") {
+    def src = file("src/main/assets/models")
+    inputs.dir(src)
+    outputs.dir(modelFixturesRoot)
+    doLast {
+        def baseJson = new File(src, "model.json").text
+        def labelsText = new File(src, "labels.txt").text
+        def tflite = new File(src, "yolo26n.tflite")
+        delete(modelFixturesRoot)
+
+        def edit = { String from, String to ->
+            if (!baseJson.contains(from)) throw new GradleException("model.json does not contain: " + from)
+            baseJson.replace(from, to)
+        }
+        def make = { String id, String json, String labels, Closure modelWriter ->
+            def dir = new File(modelFixturesRoot, "models-invalid-" + id)
+            dir.mkdirs()
+            new File(dir, "model.json").text = json
+            new File(dir, "labels.txt").text = labels
+            if (modelWriter != null) modelWriter(new File(dir, "yolo26n.tflite"))
+        }
+        def copyModel = { File dest -> java.nio.file.Files.copy(tflite.toPath(), dest.toPath()) }
+        def labelLines = labelsText.readLines()
+
+        // A: inputSize 320, B: maxDetections 100, C: inputLayout NHWC (real tflite is needed to reach tensor validation)
+        make("A", edit('"inputSize": 640', '"inputSize": 320'), labelsText, copyModel)
+        make("B", edit('"maxDetections": 300', '"maxDetections": 100'), labelsText, copyModel)
+        make("C", edit('"inputLayout": "NCHW"', '"inputLayout": "NHWC"'), labelsText, copyModel)
+        // D: unsupported outputFormat (fails while parsing model.json, no tflite needed)
+        make("D", edit('"outputFormat": "end2end_xyxy_conf_cls"', '"outputFormat": "raw_cxcywh_cls"'), labelsText, null)
+        // E: reserved label (line of "bus", class id 5, replaced by "Unknown")
+        def e = new ArrayList(labelLines)
+        if (e[5] != "bus") throw new GradleException("labels.txt line 6 is not bus")
+        e[5] = "Unknown"
+        make("E", baseJson, e.join("\n") + "\n", null)
+        // F1: empty, F2: blank line in the middle, F3: only trailing blank lines added (valid)
+        make("F1", baseJson, "", null)
+        def f2 = new ArrayList(labelLines)
+        f2.add(10, "")
+        make("F2", baseJson, f2.join("\n") + "\n", null)
+        make("F3", baseJson, labelsText.stripTrailing() + "\n\n\n", null)
+        // G: modelFile does not exist
+        make("G", edit('"modelFile": "yolo26n.tflite"', '"modelFile": "missing.tflite"'), labelsText, null)
+        // H1: Git LFS pointer, H2: 0 bytes, H3: first 1 KB of the real model
+        make("H1", baseJson, labelsText) { File f ->
+            f.text = "version https://git-lfs.github.com/spec/v1\noid sha256:0000000000000000000000000000000000000000000000000000000000000000\nsize 123456\n"
+        }
+        make("H2", baseJson, labelsText) { File f -> f.bytes = new byte[0] }
+        make("H3", baseJson, labelsText) { File f ->
+            def head = new byte[1024]
+            new DataInputStream(new FileInputStream(tflite)).withCloseable { it.readFully(head) }
+            f.bytes = head
+        }
+    }
+}
+tasks.matching { it.name ==~ /merge.*AndroidTestAssets/ }.configureEach { dependsOn(generateModelFixtures) }
+
+android {
+    sourceSets {
+        androidTest {
+            assets.srcDir(modelFixturesRoot)
+        }
+    }
+    ndkVersion rootProject.ext.ndkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    compileSdk rootProject.ext.compileSdkVersion
+
+    namespace "com.snapsort"
+    defaultConfig {
+        applicationId "com.snapsort"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+    androidResources {
+        // Model weights are memory-mapped, so they must stay uncompressed in the APK (detailed-design 6-6).
+        noCompress += ["tflite"]
+    }
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+            all { useJUnitPlatform() }
+        }
+    }
+    signingConfigs {
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+        release {
+            // Caution! In production, you need to generate your own keystore file.
+            // see https://reactnative.dev/docs/signed-apk-android.
+            signingConfig signingConfigs.debug
+            minifyEnabled enableProguardInReleaseBuilds
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+        }
+    }
+}
+
+dependencies {
+    // The version of react-native is set by the React Native Gradle Plugin
+    implementation("com.facebook.react:react-android")
+
+    if (hermesEnabled.toBoolean()) {
+        implementation("com.facebook.react:hermes-android")
+    } else {
+        implementation jscFlavor
+    }
+
+    // Inference / image handling (docs/specs/basic-design.md 1-5)
+    implementation("com.google.ai.edge.litert:litert:2.4.1")
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+
+    // junit: JVM unit tests (JUnit 5; Robolectric classes run on the vintage engine)
+    testImplementation(platform("org.junit:junit-bom:6.1.3"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("io.mockk:mockk:1.14.13")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+    testImplementation("androidx.test:core:1.7.0")
+
+    // android-instrumented: on-device tests
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
+}
