@@ -1,0 +1,14 @@
+appId: com.snapsort
+---
+# 一括処理ケースの共通の前提: 処理記録が空（データ消去）で、検証用の値の設定を保存済み、ホーム画面にいる。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。写真は runner が prepare-case.sh で端末へ置いておく。
+- launchApp:
+    clearState: true
+- runFlow: wait-ready.yaml
+- runFlow:
+    file: configure-valid.yaml
+    env:
+      FOLDER_NAME: snapsort-test
+- assertVisible:
+    id: start-button
+    enabled: true

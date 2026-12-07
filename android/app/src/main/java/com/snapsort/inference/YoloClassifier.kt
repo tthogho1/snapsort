@@ -16,7 +16,7 @@ import java.nio.ByteOrder
 class YoloClassifier(
     private val model: LoadedModel,
     private val parser: YoloOutputParser = YoloOutputParser(),
-) : AutoCloseable {
+) : PhotoClassifier {
     private val config = model.config
     private val letterbox = Letterbox(config.inputSize)
     private val inputBuffer = letterbox.newBuffer()
@@ -26,9 +26,9 @@ class YoloClassifier(
             .order(ByteOrder.nativeOrder())
     private val output = FloatArray(config.maxDetections * YoloOutputParser.ROW_SIZE)
 
-    val modelName: String get() = config.displayName
+    override val modelName: String get() = config.displayName
 
-    fun classify(
+    override fun classify(
         bitmap: Bitmap,
         threshold: Float,
     ): Classification {

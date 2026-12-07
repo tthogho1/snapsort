@@ -1,0 +1,48 @@
+appId: com.snapsort
+---
+# 設定画面から、システムのフォルダ選択画面（DocumentsUI）で「内部ストレージ/PARENT_DIR/FOLDER_NAME」を選ぶ。
+# 入力: PARENT_DIR（例 Pictures）、FOLDER_NAME（例 snapsort-test）。
+# 任意: STORAGE_ROOT（内部ストレージのルート名の正規表現。未指定なら下の既定）。
+#   AVD のルート名は系統により「Android SDK built for arm64」「sdk_gphone64_arm64」などに変わる。
+# DocumentsUI のパッケージ名は系統で異なる（com.android / com.google.android）ため id は使わず、
+# 文言（英語・日本語の両対応の正規表現）で押す。確認ダイアログだけは android:id/button1（許可）。
+# 前提: アプリは設定画面を表示している。フォルダ選択画面は毎回ルート一覧から辿る（前回の位置に依存しない）。
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: pick-folder-button
+- tapOn:
+    id: pick-folder-button
+# アプリの画面が消える＝システムの画面が前面に出る
+- extendedWaitUntil:
+    notVisible:
+      id: pick-folder-button
+    timeout: 15000
+# ルート一覧（ハンバーガー）。画面幅が広く常時表示のときは無いので optional。
+- tapOn:
+    text: "Show roots|ルートを表示"
+    optional: true
+- tapOn:
+    text: "${typeof STORAGE_ROOT !== 'undefined' ? STORAGE_ROOT : '.*(sdk|SDK|Android SDK|Internal storage|内部ストレージ).*'}"
+- scrollUntilVisible:
+    element:
+      text: ${PARENT_DIR}
+    timeout: 20000
+- tapOn:
+    text: ${PARENT_DIR}
+- scrollUntilVisible:
+    element:
+      text: ${FOLDER_NAME}
+    timeout: 20000
+- tapOn:
+    text: ${FOLDER_NAME}
+- tapOn:
+    text: "Use this folder|このフォルダを使用|.*フォルダを使用.*"
+# 「Allow access to …?」確認ダイアログの「許可」
+- tapOn:
+    id: android:id/button1
+# アプリへ戻り、選択処理が終わる（ボタンが「選択しています…」のままにならない）
+- extendedWaitUntil:
+    visible:
+      id: pick-folder-button
+    timeout: 15000

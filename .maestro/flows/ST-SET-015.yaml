@@ -1,0 +1,78 @@
+appId: com.snapsort
+name: ST-SET-015 ID プール ID が誤っていると、接続テストが失敗し案内が出る
+tags:
+  - system
+  - settings
+  - aws
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-015（Pictures/snapsort-test を作る）。S3 には何も送らない。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID,
+#   BAD_POOL_ID（検証用リージョンと同じリージョンで形式が正しいが実在しない ID。
+#                例 "<REGION>:00000000-0000-0000-0000-000000000000"。run-case.sh が未指定なら自動で組み立てる）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow:
+    file: ../subflows/configure-valid.yaml
+    env:
+      FOLDER_NAME: snapsort-test
+- runFlow: ../subflows/goto-settings.yaml
+
+# 手順 1-2: 誤った ID プール ID に書き換えて保存 → 形式は正しいので保存できる
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-pool
+      VALUE: ${BAD_POOL_ID}
+- runFlow: ../subflows/tap-save.yaml
+- extendedWaitUntil:
+    visible: "設定を保存しました"
+    timeout: 10000
+- extendedWaitUntil:
+    notVisible: "設定を保存しました"
+    timeout: 10000
+
+# 手順 3-4: 接続テスト → 赤い案内、アプリは終了しない
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: test-button
+- tapOn:
+    id: test-button
+- extendedWaitUntil:
+    visible: "接続できませんでした。リージョンと ID プール ID を確認してください"
+    timeout: 60000
+- assertVisible:
+    id: toast
+- takeScreenshot: ST-SET-015_FAILED
+- extendedWaitUntil:
+    notVisible: "接続できませんでした。リージョンと ID プール ID を確認してください"
+    timeout: 10000
+
+# 手順 5: 検証用 ID プール ID に戻して保存 → 接続できる
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-pool
+      VALUE: ${POOL_ID}
+- runFlow: ../subflows/tap-save.yaml
+- extendedWaitUntil:
+    visible: "設定を保存しました"
+    timeout: 10000
+- extendedWaitUntil:
+    notVisible: "設定を保存しました"
+    timeout: 10000
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: test-button
+- tapOn:
+    id: test-button
+- extendedWaitUntil:
+    visible: "接続できました"
+    timeout: 30000
+# 後始末の確認: 設定が検証用の値に戻っている
+- assertVisible:
+    id: input-pool
+    text: ${POOL_ID}
+- takeScreenshot: ST-SET-015_END

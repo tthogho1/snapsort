@@ -1,0 +1,15 @@
+appId: com.snapsort
+---
+# 設定画面で、指定の要素を画面中央に出す。
+# 入力: TARGET_ID（testID）。いったん先頭へ戻してから下へ探すので、スクロール位置に依存しない。
+- scrollUntilVisible:
+    element:
+      id: folder-name
+    direction: UP
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: ${TARGET_ID}
+    direction: DOWN
+    timeout: 20000
+    centerElement: true

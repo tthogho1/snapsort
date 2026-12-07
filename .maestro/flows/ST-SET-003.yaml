@@ -1,0 +1,49 @@
+appId: com.snapsort
+name: ST-SET-003 対象フォルダを選ぶと名前が設定画面とホーム画面に出る
+tags:
+  - system
+  - settings
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-003（Pictures/snapsort-test を作る）。
+# 手順 1 の間のボタン表示「選択しています…」は、選択中はシステム画面が前面でアプリの画面を読めないため
+# 自動では確認できない（代わりに、戻ったあとボタンが「フォルダを選択」に戻ることを確認する）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow: ../subflows/goto-settings.yaml
+- assertVisible:
+    id: folder-name
+    text: "未設定"
+
+# 手順 1-3: 選ぶ → 「このフォルダを使用」→「許可」
+- runFlow:
+    file: ../subflows/pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+
+# 手順 4: 「未設定」から「snapsort-test」へ。エラー文言なし。ボタンは戻っている
+- extendedWaitUntil:
+    visible:
+      id: folder-name
+      text: "snapsort-test"
+    timeout: 15000
+- assertVisible: "フォルダを選択"
+- assertNotVisible: "選択しています…"
+- assertNotVisible:
+    id: folder-error
+- assertNotVisible:
+    id: toast
+
+# 手順 5: ホーム画面にも反映。S3 未設定なので案内は残り「処理を開始」は押せない
+- runFlow: ../subflows/goto-home.yaml
+- assertVisible:
+    id: home-folder-name
+    text: "snapsort-test"
+- assertVisible:
+    id: setup-banner
+- assertVisible: "対象フォルダと S3 の設定を行ってください"
+- assertVisible:
+    id: start-button
+    enabled: false
+- takeScreenshot: ST-SET-003_END

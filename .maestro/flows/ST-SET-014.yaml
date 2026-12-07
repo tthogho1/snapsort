@@ -1,0 +1,35 @@
+appId: com.snapsort
+name: ST-SET-014 接続テストが成功し「接続できました」と出る
+tags:
+  - system
+  - settings
+  - aws
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-014（Pictures/snapsort-test を作る）。S3 には何も送らない。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。端末はネットワーク接続あり。
+# 手順 1 の間のボタン表示「確認しています…」は通信が速いと読み取りが競合するため自動では確認しない。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+# 前提: 検証用の値を保存済み
+- runFlow:
+    file: ../subflows/configure-valid.yaml
+    env:
+      FOLDER_NAME: snapsort-test
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: test-button
+- tapOn:
+    id: test-button
+- extendedWaitUntil:
+    visible: "接続できました"
+    timeout: 30000
+# ログイン・認証情報の入力を求められない
+- assertNotVisible: ".*(ログイン|サインイン|認証情報|sign in|Sign in|password).*"
+- takeScreenshot: ST-SET-014_END
+# 通知は数秒で消える
+- extendedWaitUntil:
+    notVisible: "接続できました"
+    timeout: 10000

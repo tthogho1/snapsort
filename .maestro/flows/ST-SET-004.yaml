@@ -1,0 +1,51 @@
+appId: com.snapsort
+name: ST-SET-004 フォルダ選択を途中でやめても設定は変わらない
+tags:
+  - system
+  - settings
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-004（Pictures/snapsort-test を作る）。
+# 仕様の手順 4（未設定の状態から）を先に、手順 1-3（設定済みの状態から）を後に行う（クリア状態から始めるため）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow: ../subflows/goto-settings.yaml
+
+# 未設定の状態でやめる → 「未設定」のまま
+- runFlow: ../subflows/pick-folder-cancel.yaml
+- assertVisible:
+    id: folder-name
+    text: "未設定"
+- assertVisible: "フォルダを選択"
+- assertNotVisible: "選択しています…"
+- assertNotVisible:
+    id: folder-error
+- assertNotVisible:
+    id: toast
+- assertNotVisible: ".*フォルダを選択できませんでした.*"
+
+# 設定済み（snapsort-test）の状態でやめる → 「snapsort-test」のまま
+- runFlow:
+    file: ../subflows/pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+- assertVisible:
+    id: folder-name
+    text: "snapsort-test"
+- runFlow: ../subflows/pick-folder-cancel.yaml
+- assertVisible:
+    id: folder-name
+    text: "snapsort-test"
+- assertVisible: "フォルダを選択"
+- assertNotVisible: "選択しています…"
+- assertNotVisible:
+    id: folder-error
+- assertNotVisible:
+    id: toast
+- assertNotVisible: ".*フォルダを選択できませんでした.*"
+# ボタンが再び押せる
+- assertVisible:
+    id: pick-folder-button
+    enabled: true
+- takeScreenshot: ST-SET-004_END

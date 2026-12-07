@@ -21,6 +21,32 @@
 git lfs install   # モデル重み（*.tflite）は Git LFS で管理しています
 ```
 
+## AWS の準備
+
+送信先の S3 バケットと Cognito ID プールは Terraform で作ります。手順は [`infra/terraform/README.md`](infra/terraform/README.md) を参照してください。
+
+## リリース署名
+
+リリースビルドは、自分で作った鍵で署名します。鍵とパスワードはリポジトリに入れず、手元の `~/.gradle/gradle.properties`（または同名の環境変数）に置きます。設定がないと、リリースビルドは署名なしで出力されます（デバッグ用の共有鍵では署名しません）。
+
+1. 鍵を作ります（一度だけ。リポジトリの外に置き、なくさないよう保管します。なくすと同じアプリとして更新を配布できません）。
+
+   ```sh
+   keytool -genkeypair -v -keystore ~/keys/snapsort-upload.jks -alias snapsort-upload \
+     -keyalg RSA -keysize 2048 -validity 10000
+   ```
+
+2. `~/.gradle/gradle.properties` に追記します。
+
+   ```properties
+   SNAPSORT_UPLOAD_STORE_FILE=/Users/<you>/keys/snapsort-upload.jks
+   SNAPSORT_UPLOAD_STORE_PASSWORD=<ストアのパスワード>
+   SNAPSORT_UPLOAD_KEY_ALIAS=snapsort-upload
+   SNAPSORT_UPLOAD_KEY_PASSWORD=<鍵のパスワード>
+   ```
+
+3. `cd android && ./gradlew assembleRelease`（Google Play 向けは `bundleRelease`）。4 つのうち一部だけ設定するとビルドは止まります。
+
 ## ライセンス
 
 [GNU Affero General Public License v3.0](LICENSE)

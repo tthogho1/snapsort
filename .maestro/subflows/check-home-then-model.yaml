@@ -1,0 +1,12 @@
+appId: com.snapsort
+---
+# 起動直後（またはアプリへ戻った直後）に「ホーム」が選ばれていること、設定画面でモデル情報が出ることを確認する。
+- runFlow: wait-ready.yaml
+- assertVisible:
+    id: tab-home
+    selected: true
+- assertVisible:
+    id: home-folder-name
+- assertNotVisible: ".*(エラー|取得できませんでした).*"
+- runFlow: goto-settings.yaml
+- runFlow: assert-model-info.yaml

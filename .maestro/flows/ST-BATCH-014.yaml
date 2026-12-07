@@ -1,0 +1,68 @@
+appId: com.snapsort
+name: ST-BATCH-014 S3 に書き込めない設定では失敗し、設定を直して再実行すると送信される
+tags:
+  - system
+  - batch
+  - aws
+---
+# 事前準備: scripts/prepare-case.sh ST-BATCH-014（3 枚）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。
+# S3 側（3 件が bus/ person/ unknown/ にあり、not-allowed の下は空）の確認と後始末は手動
+# （scripts/s3-cleanup.sh list / delete）。
+- runFlow: ../subflows/setup-batch.yaml
+
+# 手順 1: ベースフォルダをゲストに許可されていない値に書き換えて保存（形式は正しいので保存できる）
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-prefix
+      VALUE: "not-allowed"
+- runFlow: ../subflows/tap-save.yaml
+- extendedWaitUntil:
+    visible: "設定を保存しました"
+    timeout: 10000
+- extendedWaitUntil:
+    notVisible: "設定を保存しました"
+    timeout: 10000
+
+# 手順 2-3: 実行 → 3 件とも失敗、再送の案内。アプリは終了しない
+- runFlow: ../subflows/goto-home.yaml
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "完了しました。送信 0 件（うち unknown 0 件）、失敗 3 件"
+    timeout: 600000
+- assertVisible: "失敗した写真は、次回の処理で再送します"
+- takeScreenshot: ST-BATCH-014_FAILED
+
+# 手順 4: 検証用ベースフォルダに戻して保存
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-prefix
+      VALUE: ${BASE_PREFIX}
+- runFlow: ../subflows/tap-save.yaml
+- extendedWaitUntil:
+    visible: "設定を保存しました"
+    timeout: 10000
+
+# 手順 5-6: 再実行 → 3 件が送信される
+- runFlow: ../subflows/goto-home.yaml
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "完了しました。送信 3 件（うち unknown 1 件）、失敗 0 件"
+    timeout: 180000
+- assertNotVisible: "失敗した写真は、次回の処理で再送します"
+# 後始末の確認: 設定が検証用の値に戻っている
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: input-prefix
+- assertVisible:
+    id: input-prefix
+    text: ${BASE_PREFIX}
+- takeScreenshot: ST-BATCH-014_END

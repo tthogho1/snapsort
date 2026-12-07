@@ -1,0 +1,19 @@
+appId: com.snapsort
+name: IT-MI-010 実アプリの設定タブに、実値のモデル情報とライセンスが表示される
+tags:
+  - integration
+---
+# 事前準備なし（写真不要）。ネットワーク不要。
+# 経路: RN → TurboModule(Codegen) → SnapSortModule → ModelLoader → 設定画面
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+# 手順 1: ホームが初期表示
+- assertVisible:
+    id: tab-home
+    selected: true
+# 手順 2-3: 設定タブ → 下へスクロールしてモデル情報欄
+# 「yolo26n-coco@1（80 クラス）」「80.0 のような小数なし」「ライセンス: AGPL-3.0」「URL」「—のままにならない」
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow: ../subflows/assert-model-info.yaml
+- takeScreenshot: IT-MI-010_END

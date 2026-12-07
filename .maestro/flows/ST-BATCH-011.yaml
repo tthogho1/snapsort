@@ -1,0 +1,27 @@
+appId: com.snapsort
+name: ST-BATCH-011 機内モードで実行すると、送信が失敗として数えられ、再送の案内が出る
+tags:
+  - system
+  - batch
+  - airplane
+# 途中で失敗しても機内モードを必ず元へ戻す
+onFlowComplete:
+  - setAirplaneMode: disabled
+---
+# 事前準備: scripts/prepare-case.sh ST-BATCH-011（3 枚）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。
+# 設定の保存はオンラインのうちに済ませ、機内モード中はアプリを再起動しない（Metro に届かなくなるのを避ける）。
+# S3 に何も送られていないことの確認は ST-BATCH-013（manual、scripts/s3-cleanup.sh list）。
+# 進捗「n / 3」が最後まで進む様子は、失敗が速いと読み取りが競合するため結果の文言で代替する。
+- runFlow: ../subflows/setup-batch.yaml
+- setAirplaneMode: enabled
+- tapOn:
+    id: start-button
+# 通信の再試行があるため数十秒かかることがある
+- extendedWaitUntil:
+    visible: "完了しました。送信 0 件（うち unknown 0 件）、失敗 3 件"
+    timeout: 600000
+- assertVisible: "失敗した写真は、次回の処理で再送します"
+- runFlow: ../subflows/assert-start-ready.yaml
+- takeScreenshot: ST-BATCH-011_END
+- setAirplaneMode: disabled

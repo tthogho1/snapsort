@@ -1,10 +1,27 @@
 appId: com.snapsort
-name: ST-LAUNCH-001 起動するとモデル情報が表示される
+name: ST-LAUNCH-001 起動するとホーム画面が開き、設定画面でモデル情報を確認できる
 tags:
   - system
+  - launch
 ---
+# 事前準備なし（写真不要）。
 - launchApp:
     clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+
+# 手順 2: タイトル「snapsort」のホーム画面。下部に 3 つのタブがあり「ホーム」が選ばれている
 - assertVisible: "snapsort"
+- assertVisible:
+    id: tab-home
+    selected: true
+- assertVisible:
+    id: tab-camera
+- assertVisible:
+    id: tab-settings
+- assertVisible: ".*ホーム.*"
+- assertVisible: ".*カメラ.*"
+
+# 手順 3-4: 設定タブ → モデル情報欄（実値・ライセンス・URL。「—」は出ない）
+- runFlow: ../subflows/goto-settings.yaml
 - runFlow: ../subflows/assert-model-info.yaml
 - takeScreenshot: ST-LAUNCH-001_END

@@ -1,0 +1,9 @@
+appId: com.snapsort
+---
+# 設定画面の「保存」を押す。
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: save-button
+- tapOn:
+    id: save-button

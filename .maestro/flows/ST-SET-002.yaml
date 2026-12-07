@@ -1,0 +1,37 @@
+appId: com.snapsort
+name: ST-SET-002 案内の「設定を開く」で設定画面へ移る
+tags:
+  - system
+  - settings
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-002。写真は不要。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- assertVisible:
+    id: setup-banner
+
+- tapOn:
+    id: setup-banner-action
+- extendedWaitUntil:
+    visible:
+      id: folder-name
+    timeout: 10000
+- assertVisible:
+    id: tab-settings
+    selected: true
+# 「対象フォルダ」「S3 の送信先」「分類」「モデル情報」の欄
+- assertVisible: "対象フォルダ"
+- assertVisible: "S3 の送信先"
+- scrollUntilVisible:
+    element:
+      text: "分類"
+    direction: DOWN
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      text: "モデル情報"
+    direction: DOWN
+    timeout: 20000
+- assertVisible: "モデル情報"
+- takeScreenshot: ST-SET-002_END

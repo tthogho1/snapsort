@@ -1,2 +1,6 @@
 flows:
   - "flows/*"
+# IT-UI-008 / IT-UI-009 は廃止した旧ケース（仮の画面が対象）。ファイルが残っていても実行しない。
+# 削除できる環境では `git rm .maestro/flows/IT-UI-008.yaml .maestro/flows/IT-UI-009.yaml` する。
+excludeTags:
+  - obsolete

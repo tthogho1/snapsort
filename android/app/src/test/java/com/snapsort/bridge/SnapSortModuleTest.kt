@@ -1,21 +1,55 @@
 package com.snapsort.bridge
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ContentResolver
+import android.content.Intent
+import android.content.UriPermission
 import android.content.res.AssetManager
+import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
+import aws.smithy.kotlin.runtime.auth.awscredentials.Credentials
+import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.JavaOnlyArray
 import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableMap
+import com.snapsort.batch.BatchScheduler
 import com.snapsort.common.AppException
+import com.snapsort.common.AppLogger
+import com.snapsort.common.Clock
+import com.snapsort.common.ServiceLocator
+import com.snapsort.data.AppDatabase
+import com.snapsort.data.BatchRunDao
+import com.snapsort.data.BatchRunEntity
+import com.snapsort.data.RunState
+import com.snapsort.data.S3Settings
+import com.snapsort.data.Settings
+import com.snapsort.data.SettingsRepository
+import com.snapsort.upload.CognitoCredentialsProvider
+import com.snapsort.upload.CredentialsException
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.slot
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -24,7 +58,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
+import java.io.IOException
+import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -50,6 +90,7 @@ class SnapSortModuleTest {
         // Arguments.createMap() would create a native-backed WritableNativeMap; return a JavaOnlyMap instead.
         mockkStatic(Arguments::class)
         every { Arguments.createMap() } answers { FakeMap().also { createdMaps += it }.map }
+        every { Arguments.createArray() } answers { JavaOnlyArray() }
     }
 
     @After
@@ -221,5 +262,909 @@ class SnapSortModuleTest {
             assertEquals("UT-MOD-009 numClasses #$i", 3, (values["numClasses"] as Number).toInt())
             assertEquals("UT-MOD-009 inputSize #$i", 640, (values["inputSize"] as Number).toInt())
         }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // 2026-12-06: settings / folder pick / connection test / batch / progress events (UT-MOD-010..048)
+    // ServiceLocator is replaced with mocks; ReactApplicationContext is a relaxed mock.
+    // ------------------------------------------------------------------------------------------
+
+    private val pool = "ap-northeast-1:12345678-90ab-cdef-1234-567890abcdef"
+    private val pickRequest = 0x5a5a
+    private val rwFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+    private val newUri: Uri by lazy { Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADCIM%2FA") }
+    private val oldUri: Uri by lazy { Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADCIM%2FB") }
+    private val t0 = Instant.parse("2026-12-05T01:15:30.123Z").toEpochMilli()
+
+    private data class LogLine(
+        val level: AppLogger.Level,
+        val message: String,
+        val error: Throwable?,
+    )
+
+    private fun row(
+        state: RunState = RunState.RUNNING,
+        total: Int = 10,
+        uploaded: Int = 5,
+        failed: Int = 2,
+        unknown: Int = 1,
+        finishedAt: Long? = null,
+        errorCode: String? = null,
+    ) = BatchRunEntity(
+        runId = "run-1",
+        state = state,
+        total = total,
+        uploaded = uploaded,
+        failed = failed,
+        unknownCount = unknown,
+        errorCode = errorCode,
+        startedAt = t0,
+        finishedAt = finishedAt,
+    )
+
+    private fun validInput(
+        region: String? = "ap-northeast-1",
+        bucket: String? = "snapsort-photos",
+    ): ReadableMap =
+        JavaOnlyMap.of(
+            "awsRegion",
+            region,
+            "bucket",
+            bucket,
+            "basePrefix",
+            "snapsort",
+            "identityPoolId",
+            pool,
+            "confidenceThreshold",
+            0.5,
+        )
+
+    private fun waitUntil(
+        what: String,
+        timeoutMs: Long = 5000,
+        cond: () -> Boolean,
+    ) {
+        val end = System.nanoTime() + timeoutMs * 1_000_000
+        while (!cond()) {
+            if (System.nanoTime() > end) throw AssertionError("timeout waiting for $what")
+            Thread.sleep(10)
+        }
+    }
+
+    private fun errorsOf(store: Map<String, Any?>): List<Pair<String?, String?>> {
+        val a = store["errors"] as JavaOnlyArray
+        return (0 until a.size()).map {
+            val m = a.getMap(it)!!
+            m.getString("field") to m.getString("code")
+        }
+    }
+
+    private inner class Env {
+        val logs = CopyOnWriteArrayList<LogLine>()
+        val events = CopyOnWriteArrayList<Pair<String, Any?>>()
+        val settings = mockk<SettingsRepository>(relaxed = true)
+        val scheduler = mockk<BatchScheduler>(relaxed = true)
+        val credentials = mockk<CognitoCredentialsProvider>(relaxed = true)
+        val dao = mockk<BatchRunDao>(relaxed = true)
+        val db = mockk<AppDatabase>(relaxed = true)
+        val resolver = mockk<ContentResolver>(relaxed = true)
+        val activity = mockk<Activity>(relaxed = true)
+        val ctx = mockk<ReactApplicationContext>(relaxed = true)
+        val listenerSlot = slot<ActivityEventListener>()
+        val persisted = CopyOnWriteArrayList<UriPermission>()
+        val progress = MutableSharedFlow<BatchRunEntity?>(extraBufferCapacity = 64)
+        var onEmit: (String, Any?) -> Unit = { name, data -> events += name to data }
+        var folderName: String? = "A"
+        var noDocument = false
+        val clock =
+            object : Clock {
+                override fun nowMillis(): Long = t0
+
+                override fun zone(): ZoneId = ZoneId.of("Asia/Tokyo")
+            }
+        val sink = AppLogger.Sink { level, _, message, error -> logs += LogLine(level, message, error) }
+        val module: SnapSortModule
+
+        init {
+            mockkObject(ServiceLocator)
+            every { ServiceLocator.settings } returns settings
+            every { ServiceLocator.scheduler } returns scheduler
+            every { ServiceLocator.credentials } returns credentials
+            every { ServiceLocator.database } returns db
+            every { ServiceLocator.clock } returns clock
+            every { ServiceLocator.logger } answers { AppLogger(clock = clock, sink = sink, debugEnabled = false) }
+            every { db.batchRunDao() } returns dao
+            every { dao.observeLatest() } returns progress
+            coEvery { scheduler.isActive() } returns false
+            coEvery { scheduler.enqueue() } returns "run-1"
+            coEvery { settings.current() } returns Settings()
+            every { resolver.persistedUriPermissions } answers { persisted.toList() }
+            every { ctx.contentResolver } returns resolver
+            every { ctx.currentActivity } returns activity
+            every { ctx.addActivityEventListener(capture(listenerSlot)) } returns Unit
+            every { ctx.emitDeviceEvent(any(), any()) } answers { onEmit(firstArg(), secondArg()) }
+            mockkStatic(DocumentFile::class)
+            every { DocumentFile.fromTreeUri(any(), any()) } answers {
+                if (noDocument) {
+                    null
+                } else {
+                    mockk<DocumentFile>().also { d -> every { d.name } answers { folderName } }
+                }
+            }
+            module = SnapSortModule(ctx)
+        }
+
+        fun withSettings(s: Settings) {
+            coEvery { settings.current() } returns s
+        }
+
+        fun grant(
+            uri: Uri,
+            read: Boolean = true,
+        ) {
+            persisted +=
+                mockk<UriPermission>().also {
+                    every { it.uri } returns uri
+                    every { it.isReadPermission } returns read
+                }
+        }
+
+        fun result(
+            code: Int = pickRequest,
+            resultCode: Int = Activity.RESULT_OK,
+            data: Intent? = Intent().setData(newUri),
+        ) = listenerSlot.captured.onActivityResult(activity, code, resultCode, data)
+
+        fun lines(level: AppLogger.Level) = logs.filter { it.level == level }
+
+        fun stores() = events.map { (it.second as JavaOnlyMap).toHashMap() }
+
+        fun awaitSubscribed() = waitUntil("progress subscription") { progress.subscriptionCount.value > 0 }
+
+        fun emit(r: BatchRunEntity?) = runBlocking { progress.emit(r) }
+
+        fun promise(): Promise = mockk(relaxed = true)
+    }
+
+    @Test
+    fun `UT-MOD-010 getSettings は保存済みの設定を JS の形で resolve する`() {
+        val env = Env()
+        env.withSettings(
+            Settings(
+                targetFolderUri = newUri.toString(),
+                targetFolderName = "A",
+                awsRegion = "ap-northeast-1",
+                bucket = "snapsort-photos",
+                basePrefix = "snapsort",
+                identityPoolId = pool,
+                confidenceThreshold = 0.5f,
+                cognitoIdentityId = "ap-northeast-1:guest-1",
+            ),
+        )
+        val p = env.promise()
+        env.module.getSettings(p)
+
+        val s = expectResolved(p)
+        assertEquals(
+            "UT-MOD-010 keys",
+            setOf("targetFolderUri", "targetFolderName", "awsRegion", "bucket", "basePrefix", "identityPoolId", "confidenceThreshold"),
+            s.keys,
+        )
+        assertEquals("UT-MOD-010 uri", newUri.toString(), s["targetFolderUri"])
+        assertEquals("UT-MOD-010 region", "ap-northeast-1", s["awsRegion"])
+        assertFalse("UT-MOD-010 no guest id", s.containsKey("cognitoIdentityId"))
+        verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+    }
+
+    @Test
+    fun `UT-MOD-011 saveSettings は検証に通れば保存して ok true と空の errors を resolve する`() {
+        val env = Env()
+        env.withSettings(Settings(targetFolderUri = newUri.toString()))
+        env.grant(newUri)
+        val p = env.promise()
+        env.module.saveSettings(validInput(), p)
+
+        val r = expectResolved(p)
+        assertEquals("UT-MOD-011 ok", true, r["ok"])
+        assertEquals("UT-MOD-011 errors empty", 0, (r["errors"] as JavaOnlyArray).size())
+        coVerify(exactly = 1) {
+            env.settings.saveS3(S3Settings("ap-northeast-1", "snapsort-photos", "snapsort", pool, 0.5f))
+        }
+        val info = env.lines(AppLogger.Level.INFO).filter { it.message.contains("settings saved") }
+        assertEquals("UT-MOD-011 info log count", 1, info.size)
+        assertTrue("UT-MOD-011 masked tail", info[0].message.contains("…cdef"))
+        assertFalse("UT-MOD-011 full pool id not logged", info[0].message.contains(pool))
+        verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+    }
+
+    @Test
+    fun `UT-MOD-012 saveSettings は検証エラーを resolve で返し保存しない`() {
+        val env = Env()
+        env.withSettings(Settings(targetFolderUri = newUri.toString()))
+        env.grant(newUri)
+        val p = env.promise()
+        env.module.saveSettings(validInput(region = "tokyo", bucket = ""), p)
+
+        val r = expectResolved(p)
+        assertEquals("UT-MOD-012 ok", false, r["ok"])
+        assertEquals(
+            "UT-MOD-012 errors",
+            listOf("awsRegion" to "V_REGION_FORMAT", "bucket" to "V_REQUIRED"),
+            errorsOf(r),
+        )
+        coVerify(exactly = 0) { env.settings.saveS3(any()) }
+        verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+    }
+
+    @Test
+    fun `UT-MOD-013 saveSettings は保存済みフォルダの永続権限の有無を hasFolder として検証に渡す`() {
+        for (name in listOf("A no folder", "B no permission", "C permitted")) {
+            val env = Env()
+            when (name[0]) {
+                'A' -> {
+                    env.withSettings(Settings(targetFolderUri = null))
+                }
+
+                'B' -> {
+                    env.withSettings(Settings(targetFolderUri = newUri.toString()))
+                }
+
+                else -> {
+                    env.withSettings(Settings(targetFolderUri = newUri.toString()))
+                    env.grant(newUri)
+                }
+            }
+            val p = env.promise()
+            env.module.saveSettings(validInput(), p)
+            val r = expectResolved(p)
+            if (name[0] == 'C') {
+                assertEquals("UT-MOD-013 $name ok", true, r["ok"])
+                coVerify(exactly = 1) { env.settings.saveS3(any()) }
+            } else {
+                assertEquals("UT-MOD-013 $name ok", false, r["ok"])
+                assertTrue("UT-MOD-013 $name folder error", errorsOf(r).contains("targetFolderUri" to "V_FOLDER_REQUIRED"))
+                coVerify(exactly = 0) { env.settings.saveS3(any()) }
+            }
+        }
+    }
+
+    @Test
+    fun `UT-MOD-014 saveSettings は一括処理の実行中は E_BATCH_RUNNING で reject する`() {
+        val env = Env()
+        coEvery { env.scheduler.isActive() } returns true
+        val p = env.promise()
+        env.module.saveSettings(validInput(), p)
+
+        val (_, ex) = expectRejected("UT-MOD-014", p, "E_BATCH_RUNNING")
+        assertTrue("UT-MOD-014 throwable is AppException", ex is AppException)
+        coVerify(exactly = 0) { env.settings.saveS3(any()) }
+        verify(exactly = 0) { p.resolve(any()) }
+    }
+
+    @Test
+    fun `UT-MOD-015 saveSettings の保存で想定外の例外が起きたら E_UNEXPECTED で reject する`() {
+        val env = Env()
+        env.withSettings(Settings(targetFolderUri = newUri.toString()))
+        env.grant(newUri)
+        val boom = IOException("disk full")
+        coEvery { env.settings.saveS3(any()) } throws boom
+        val p = env.promise()
+        env.module.saveSettings(validInput(), p)
+
+        val (msg, ex) = expectRejected("UT-MOD-015", p, "E_UNEXPECTED")
+        assertEquals("UT-MOD-015 message", "disk full", msg)
+        assertSame("UT-MOD-015 throwable", boom, ex)
+        val errors = env.lines(AppLogger.Level.ERROR)
+        assertEquals("UT-MOD-015 error log count", 1, errors.size)
+        assertTrue("UT-MOD-015 error code", errors[0].message.contains("code=E_UNEXPECTED"))
+    }
+
+    @Test
+    fun `UT-MOD-016 saveSettings は JS の入力の欠けや null を null として検証に渡す`() {
+        val env = Env()
+        env.withSettings(Settings(targetFolderUri = newUri.toString()))
+        env.grant(newUri)
+        val p = env.promise()
+        env.module.saveSettings(JavaOnlyMap(), p)
+
+        val r = expectResolved(p)
+        assertEquals("UT-MOD-016 ok", false, r["ok"])
+        val errors = errorsOf(r)
+        assertEquals("UT-MOD-016 error count", 5, errors.size)
+        assertEquals(
+            "UT-MOD-016 fields",
+            setOf("awsRegion", "bucket", "basePrefix", "identityPoolId", "confidenceThreshold"),
+            errors.map { it.first }.toSet(),
+        )
+        assertTrue("UT-MOD-016 all V_REQUIRED", errors.all { it.second == "V_REQUIRED" })
+        verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+    }
+
+    @Test
+    fun `UT-MOD-017 pickTargetFolder は Activity がなければ E_NO_ACTIVITY で reject する`() {
+        val env = Env()
+        every { env.ctx.currentActivity } returns null
+        val p = env.promise()
+        env.module.pickTargetFolder(p)
+
+        verify(exactly = 1) { p.reject("E_NO_ACTIVITY", "no activity") }
+        verify(exactly = 0) { env.activity.startActivityForResult(any<Intent>(), any<Int>()) }
+    }
+
+    @Test
+    fun `UT-MOD-018 pickTargetFolder はフォルダ選択画面を永続化できる権限付きで開く`() {
+        val env = Env()
+        val p = env.promise()
+        env.module.pickTargetFolder(p)
+
+        val intent = slot<Intent>()
+        val code = slot<Int>()
+        verify(exactly = 1) { env.activity.startActivityForResult(capture(intent), capture(code)) }
+        assertEquals("UT-MOD-018 action", Intent.ACTION_OPEN_DOCUMENT_TREE, intent.captured.action)
+        for (f in listOf(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+        )) {
+            assertEquals("UT-MOD-018 flag $f", f, intent.captured.flags and f)
+        }
+        assertEquals("UT-MOD-018 request code", 0x5a5a, code.captured)
+        verify(exactly = 0) { p.resolve(any()) }
+        verify(exactly = 0) { p.reject(any<String>(), any<String>()) }
+        verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+    }
+
+    @Test
+    fun `UT-MOD-019 画面を開けなければ E_PICK_FAILED で reject し保留を解く`() {
+        val env = Env()
+        val boom = ActivityNotFoundException("no picker")
+        every { env.activity.startActivityForResult(any<Intent>(), any<Int>()) } throws boom
+        val p = env.promise()
+        env.module.pickTargetFolder(p)
+
+        verify(exactly = 1) { p.reject("E_PICK_FAILED", "no picker", boom) }
+        val errors = env.lines(AppLogger.Level.ERROR)
+        assertEquals("UT-MOD-019 error log count", 1, errors.size)
+
+        env.result()
+        verify(exactly = 1) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+        verify(exactly = 0) { p.resolve(any()) }
+        coVerify(exactly = 0) { env.settings.saveTargetFolder(any(), any()) }
+    }
+
+    @Test
+    fun `UT-MOD-020 選択を取り消したら null を resolve する`() {
+        val cases =
+            listOf(
+                Triple("RESULT_CANCELED", Activity.RESULT_CANCELED, null as Intent?),
+                Triple("RESULT_OK data null", Activity.RESULT_OK, null as Intent?),
+                Triple("RESULT_OK no uri", Activity.RESULT_OK, Intent() as Intent?),
+            )
+        for ((name, resultCode, data) in cases) {
+            val env = Env()
+            val p = env.promise()
+            env.module.pickTargetFolder(p)
+            env.result(resultCode = resultCode, data = data)
+
+            verify(exactly = 1) { p.resolve(null) }
+            verify(exactly = 0) { env.resolver.takePersistableUriPermission(any(), any()) }
+            coVerify(exactly = 0) { env.settings.saveTargetFolder(any(), any()) }
+            coVerify(exactly = 0) { env.scheduler.isActive() }
+            assertTrue("UT-MOD-020 $name", true)
+        }
+    }
+
+    @Test
+    fun `UT-MOD-021 フォルダを選ぶと権限を永続化して保存し uri と name を resolve する`() {
+        val env = Env()
+        val p = env.promise()
+        env.module.pickTargetFolder(p)
+        env.result()
+
+        val r = expectResolved(p)
+        assertEquals("UT-MOD-021 uri", newUri.toString(), r["uri"])
+        assertEquals("UT-MOD-021 name", "A", r["name"])
+        verify(exactly = 1) { env.resolver.takePersistableUriPermission(newUri, rwFlags) }
+        coVerify(exactly = 1) { env.settings.saveTargetFolder(newUri.toString(), "A") }
+        val info = env.lines(AppLogger.Level.INFO).filter { it.message.contains("target folder set: A") }
+        assertEquals("UT-MOD-021 info log", 1, info.size)
+    }
+
+    @Test
+    fun `UT-MOD-022 以前のフォルダの権限を解放するのは別のフォルダで権限が残っているときだけ`() {
+        for (name in listOf("A different with permission", "B same folder", "C different no permission")) {
+            val env = Env()
+            when (name[0]) {
+                'A' -> {
+                    env.withSettings(Settings(targetFolderUri = oldUri.toString()))
+                    env.grant(oldUri)
+                }
+
+                'B' -> {
+                    env.withSettings(Settings(targetFolderUri = newUri.toString()))
+                    env.grant(newUri)
+                }
+
+                else -> {
+                    env.withSettings(Settings(targetFolderUri = oldUri.toString()))
+                }
+            }
+            val p = env.promise()
+            env.module.pickTargetFolder(p)
+            env.result()
+
+            expectResolved(p)
+            verify(exactly = 1) { env.resolver.takePersistableUriPermission(newUri, rwFlags) }
+            coVerify(exactly = 1) { env.settings.saveTargetFolder(newUri.toString(), any()) }
+            if (name[0] == 'A') {
+                verify(exactly = 1) { env.resolver.releasePersistableUriPermission(oldUri, rwFlags) }
+            } else {
+                verify(exactly = 0) { env.resolver.releasePersistableUriPermission(any(), any()) }
+            }
+        }
+    }
+
+    @Test
+    fun `UT-MOD-023 フォルダ名は DocumentFile の名前 なければ URI の末尾 なければ URI 全体`() {
+        val bare = Uri.parse("content://x")
+        val cases =
+            listOf(
+                Triple("A document name", newUri, "A"),
+                Triple("B last segment", newUri, newUri.lastPathSegment!!),
+                Triple("C whole uri", bare, bare.toString()),
+            )
+        for ((name, uri, expected) in cases) {
+            val env = Env()
+            env.noDocument = name[0] != 'A'
+            val p = env.promise()
+            env.module.pickTargetFolder(p)
+            env.result(data = Intent().setData(uri))
+
+            val r = expectResolved(p)
+            assertEquals("UT-MOD-023 $name resolve name", expected, r["name"])
+            coVerify(exactly = 1) { env.settings.saveTargetFolder(uri.toString(), expected) }
+        }
+    }
+
+    @Test
+    fun `UT-MOD-024 一括処理の実行中にフォルダを選ばれたら E_BATCH_RUNNING で reject し権限に触れない`() {
+        val env = Env()
+        env.withSettings(Settings(targetFolderUri = oldUri.toString()))
+        env.grant(oldUri)
+        coEvery { env.scheduler.isActive() } returns true
+        val p = env.promise()
+        env.module.pickTargetFolder(p)
+        env.result()
+
+        expectRejected("UT-MOD-024", p, "E_BATCH_RUNNING")
+        verify(exactly = 0) { env.resolver.takePersistableUriPermission(any(), any()) }
+        verify(exactly = 0) { env.resolver.releasePersistableUriPermission(any(), any()) }
+        coVerify(exactly = 0) { env.settings.saveTargetFolder(any(), any()) }
+    }
+
+    @Test
+    fun `UT-MOD-025 権限を永続化できなければ E_PICK_FAILED で reject し保存しない`() {
+        val env = Env()
+        env.withSettings(Settings(targetFolderUri = oldUri.toString()))
+        env.grant(oldUri)
+        every { env.resolver.takePersistableUriPermission(any(), any()) } throws SecurityException("denied")
+        val p = env.promise()
+        env.module.pickTargetFolder(p)
+        env.result()
+
+        val (msg, ex) = expectRejected("UT-MOD-025", p, "E_PICK_FAILED")
+        assertEquals("UT-MOD-025 message", "cannot keep access to the folder", msg)
+        assertTrue("UT-MOD-025 throwable is AppException", ex is AppException)
+        assertTrue("UT-MOD-025 cause", ex.cause is SecurityException)
+        coVerify(exactly = 0) { env.settings.saveTargetFolder(any(), any()) }
+        verify(exactly = 0) { env.resolver.releasePersistableUriPermission(any(), any()) }
+    }
+
+    @Test
+    fun `UT-MOD-026 以前のフォルダの権限の解放に失敗しても選択自体は成功させる`() {
+        val env = Env()
+        env.withSettings(Settings(targetFolderUri = oldUri.toString()))
+        env.grant(oldUri)
+        every { env.resolver.releasePersistableUriPermission(any(), any()) } throws SecurityException("gone")
+        val p = env.promise()
+        env.module.pickTargetFolder(p)
+        env.result()
+
+        expectResolved(p)
+        val warns = env.lines(AppLogger.Level.WARN)
+        assertEquals("UT-MOD-026 warn count", 1, warns.size)
+        assertTrue("UT-MOD-026 warn text", warns[0].message.contains("could not release the previous folder: gone"))
+        coVerify(exactly = 1) { env.settings.saveTargetFolder(newUri.toString(), "A") }
+        verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+    }
+
+    @Test
+    fun `UT-MOD-027 別のリクエストコード または保留がないときの結果は無視する`() {
+        // A: another request code while pending
+        run {
+            val env = Env()
+            val p = env.promise()
+            env.module.pickTargetFolder(p)
+            env.result(code = 0x1234)
+            verify(exactly = 0) { p.resolve(any()) }
+            verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+            env.result()
+            expectResolved(p)
+        }
+        // B: a result without a pending pick
+        run {
+            val env = Env()
+            env.result()
+            coVerify(exactly = 0) { env.settings.saveTargetFolder(any(), any()) }
+            verify(exactly = 0) { env.resolver.takePersistableUriPermission(any(), any()) }
+        }
+        // C: the same result twice
+        run {
+            val env = Env()
+            val p = env.promise()
+            env.module.pickTargetFolder(p)
+            env.result()
+            expectResolved(p)
+            env.result()
+            verify(exactly = 1) { p.resolve(any()) }
+            coVerify(exactly = 1) { env.settings.saveTargetFolder(any(), any()) }
+        }
+    }
+
+    @Test
+    fun `UT-MOD-028 選択中にもう一度 pickTargetFolder を呼ぶと前の Promise を reject する`() {
+        val env = Env()
+        val p1 = env.promise()
+        val p2 = env.promise()
+        env.module.pickTargetFolder(p1)
+        env.module.pickTargetFolder(p2)
+        env.result()
+
+        verify(exactly = 1) { p1.reject("E_PICK_FAILED", "another folder pick started") }
+        val r = expectResolved(p2)
+        assertEquals("UT-MOD-028 p2 uri", newUri.toString(), r["uri"])
+        verify(exactly = 0) { p1.resolve(any()) }
+    }
+
+    @Test
+    fun `UT-MOD-029 invalidate でリスナーと保留中の選択を片付ける`() {
+        val env = Env()
+        val p = env.promise()
+        env.module.pickTargetFolder(p)
+        val registered = env.listenerSlot.captured
+        env.module.invalidate()
+        verify(exactly = 1) { env.ctx.removeActivityEventListener(registered) }
+
+        env.result()
+        verify(exactly = 0) { p.resolve(any()) }
+        verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+        coVerify(exactly = 0) { env.settings.saveTargetFolder(any(), any()) }
+    }
+
+    @Test
+    fun `UT-MOD-030 testConnection は保存済みの設定でキャッシュを使わずに取得して ok true を resolve する`() {
+        val env = Env()
+        val creds = mockk<Credentials>(relaxed = true)
+        every { creds.accessKeyId } returns "AKIDSECRET"
+        every { creds.secretAccessKey } returns "SECRETKEYVALUE"
+        coEvery { env.credentials.fresh() } returns creds
+        val p = env.promise()
+        env.module.testConnection(p)
+
+        val r = expectResolved(p)
+        assertEquals("UT-MOD-030 keys", setOf("ok", "errorCode"), r.keys)
+        assertEquals("UT-MOD-030 ok", true, r["ok"])
+        assertNull("UT-MOD-030 errorCode", r["errorCode"])
+        coVerify(exactly = 1) { env.credentials.fresh() }
+        coVerify(exactly = 0) { env.credentials.current() }
+        assertTrue(
+            "UT-MOD-030 no secrets in logs",
+            env.logs.none { it.message.contains("AKIDSECRET") || it.message.contains("SECRETKEYVALUE") },
+        )
+        assertTrue("UT-MOD-030 no secrets in result", r.values.none { it.toString().contains("SECRET") })
+    }
+
+    @Test
+    fun `UT-MOD-031 認証情報を取得できなければ reject ではなく ok false と errorCode を resolve する`() {
+        for (transient in listOf(false, true)) {
+            val env = Env()
+            coEvery { env.credentials.fresh() } throws CredentialsException(transient, "refused")
+            val p = env.promise()
+            env.module.testConnection(p)
+
+            val r = expectResolved(p)
+            assertEquals("UT-MOD-031 transient=$transient ok", false, r["ok"])
+            assertEquals("UT-MOD-031 transient=$transient code", "CREDENTIALS_ERROR", r["errorCode"])
+            val warns = env.lines(AppLogger.Level.WARN)
+            assertEquals("UT-MOD-031 transient=$transient warn count", 1, warns.size)
+            assertTrue("UT-MOD-031 warn text", warns[0].message.contains("connection test failed: refused"))
+            assertTrue("UT-MOD-031 warn code", warns[0].message.contains("code=CREDENTIALS_ERROR"))
+            verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+        }
+    }
+
+    @Test
+    fun `UT-MOD-032 testConnection の想定外の例外は E_UNEXPECTED で reject する`() {
+        val env = Env()
+        val boom = IllegalStateException("bug")
+        coEvery { env.credentials.fresh() } throws boom
+        val p = env.promise()
+        env.module.testConnection(p)
+
+        val (msg, ex) = expectRejected("UT-MOD-032", p, "E_UNEXPECTED")
+        assertEquals("UT-MOD-032 message", "bug", msg)
+        assertSame("UT-MOD-032 throwable", boom, ex)
+        assertEquals("UT-MOD-032 error log count", 1, env.lines(AppLogger.Level.ERROR).size)
+    }
+
+    @Test
+    fun `UT-MOD-033 startBatch は enqueue の実行 ID を resolve する`() {
+        val env = Env()
+        val p1 = env.promise()
+        val p2 = env.promise()
+        env.module.startBatch(p1)
+        env.module.startBatch(p2)
+
+        verify(exactly = 1, timeout = 5000) { p1.resolve("run-1") }
+        verify(exactly = 1, timeout = 5000) { p2.resolve("run-1") }
+        verify(exactly = 0) { p1.reject(any<String>(), any<String>(), any<Throwable>()) }
+        verify(exactly = 0) { p2.reject(any<String>(), any<String>(), any<Throwable>()) }
+    }
+
+    @Test
+    fun `UT-MOD-034 startBatch の失敗は E_UNEXPECTED で reject する`() {
+        val env = Env()
+        val boom = IllegalStateException("no work manager")
+        coEvery { env.scheduler.enqueue() } throws boom
+        val p = env.promise()
+        env.module.startBatch(p)
+
+        val (msg, ex) = expectRejected("UT-MOD-034", p, "E_UNEXPECTED")
+        assertEquals("UT-MOD-034 message", "no work manager", msg)
+        assertSame("UT-MOD-034 throwable", boom, ex)
+    }
+
+    @Test
+    fun `UT-MOD-035 cancelBatch は取り消しを依頼して null を resolve する`() {
+        val env = Env()
+        coEvery { env.scheduler.cancel() } returns Unit
+        val p = env.promise()
+        env.module.cancelBatch(p)
+
+        verify(exactly = 1, timeout = 5000) { p.resolve(null) }
+        coVerify(exactly = 1) { env.scheduler.cancel() }
+    }
+
+    @Test
+    fun `UT-MOD-036 cancelBatch の失敗は E_UNEXPECTED で reject する`() {
+        val env = Env()
+        val boom = RuntimeException("x")
+        coEvery { env.scheduler.cancel() } throws boom
+        val p = env.promise()
+        env.module.cancelBatch(p)
+
+        val (msg, ex) = expectRejected("UT-MOD-036", p, "E_UNEXPECTED")
+        assertEquals("UT-MOD-036 message", "x", msg)
+        assertSame("UT-MOD-036 throwable", boom, ex)
+    }
+
+    @Test
+    fun `UT-MOD-037 getBatchStatus は実行記録がなければ null を resolve する`() {
+        val env = Env()
+        coEvery { env.dao.latest() } returns null
+        val p = env.promise()
+        env.module.getBatchStatus(p)
+
+        verify(exactly = 1, timeout = 5000) { p.resolve(null) }
+    }
+
+    @Test
+    fun `UT-MOD-038 getBatchStatus は最新の実行を JS の BatchStatus の形で resolve する`() {
+        val env = Env()
+        coEvery { env.dao.latest() } returns row()
+        val p = env.promise()
+        env.module.getBatchStatus(p)
+
+        val r = expectResolved(p)
+        assertEquals("UT-MOD-038 runId", "run-1", r["runId"])
+        assertEquals("UT-MOD-038 state", "RUNNING", r["state"])
+        assertEquals("UT-MOD-038 total", 10, (r["total"] as Number).toInt())
+        assertEquals("UT-MOD-038 processed", 7, (r["processed"] as Number).toInt())
+        assertEquals("UT-MOD-038 uploaded", 5, (r["uploaded"] as Number).toInt())
+        assertEquals("UT-MOD-038 failed", 2, (r["failed"] as Number).toInt())
+        assertEquals("UT-MOD-038 unknown", 1, (r["unknown"] as Number).toInt())
+        assertEquals("UT-MOD-038 startedAt", "2026-12-05T10:15:30.123+09:00", r["startedAt"])
+        assertNull("UT-MOD-038 finishedAt", r["finishedAt"])
+        assertNull("UT-MOD-038 errorCode", r["errorCode"])
+    }
+
+    @Test
+    fun `UT-MOD-039 getBatchStatus の DB エラーは E_UNEXPECTED で reject する`() {
+        val env = Env()
+        val boom = IllegalStateException("db closed")
+        coEvery { env.dao.latest() } throws boom
+        val p = env.promise()
+        env.module.getBatchStatus(p)
+
+        val (msg, ex) = expectRejected("UT-MOD-039", p, "E_UNEXPECTED")
+        assertEquals("UT-MOD-039 message", "db closed", msg)
+        assertSame("UT-MOD-039 throwable", boom, ex)
+    }
+
+    @Test
+    fun `UT-MOD-040 initialize 後 最新の実行記録が変わるたびに onBatchProgress を送る`() {
+        val env = Env()
+        env.module.initialize()
+        env.awaitSubscribed()
+        val rows =
+            listOf(
+                row(RunState.QUEUED, total = 0, uploaded = 0, failed = 0, unknown = 0),
+                row(RunState.RUNNING, total = 10, uploaded = 0, failed = 0, unknown = 0),
+                row(RunState.RUNNING, total = 10, uploaded = 1, failed = 0, unknown = 0),
+                row(RunState.SUCCEEDED, total = 10, uploaded = 10, failed = 0, unknown = 0, finishedAt = t0 + 60_000),
+            )
+        for ((i, r) in rows.withIndex()) {
+            env.emit(r)
+            waitUntil("event #$i") { env.events.size >= i + 1 }
+        }
+
+        assertEquals("UT-MOD-040 event count", 4, env.events.size)
+        assertTrue("UT-MOD-040 event names", env.events.all { it.first == "onBatchProgress" })
+        val s = env.stores()
+        assertEquals("UT-MOD-040 states", listOf("QUEUED", "RUNNING", "RUNNING", "SUCCEEDED"), s.map { it["state"] })
+        assertEquals("UT-MOD-040 processed", listOf(0, 0, 1, 10), s.map { (it["processed"] as Number).toInt() })
+        assertEquals("UT-MOD-040 finishedAt", "2026-12-05T10:16:30.123+09:00", s[3]["finishedAt"])
+        assertEquals("UT-MOD-040 constant", "onBatchProgress", SnapSortModule.EVENT_BATCH_PROGRESS)
+    }
+
+    @Test
+    fun `UT-MOD-041 実行記録がない null のときはイベントを送らない`() {
+        val env = Env()
+        env.module.initialize()
+        env.awaitSubscribed()
+        env.emit(null)
+        env.emit(row())
+        waitUntil("running event") { env.events.isNotEmpty() }
+        Thread.sleep(300) // waiting is used only to confirm that nothing more is sent
+        assertEquals("UT-MOD-041 event count", 1, env.events.size)
+        assertEquals("UT-MOD-041 state", "RUNNING", env.stores()[0]["state"])
+    }
+
+    @Test
+    fun `UT-MOD-042 同じ内容の再通知は省く`() {
+        val env = Env()
+        env.module.initialize()
+        env.awaitSubscribed()
+        env.emit(row())
+        waitUntil("first event") { env.events.size >= 1 }
+        env.emit(row())
+        env.emit(row())
+        env.emit(row(uploaded = 6))
+        waitUntil("second event") { env.events.size >= 2 }
+        Thread.sleep(300) // negative confirmation only
+        assertEquals("UT-MOD-042 event count", 2, env.events.size)
+        assertEquals("UT-MOD-042 uploaded", listOf(5, 6), env.stores().map { (it["uploaded"] as Number).toInt() })
+    }
+
+    @Test
+    fun `UT-MOD-043 JS が遅くても最新の状態 特に終了状態は必ず届く`() {
+        val env = Env()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger(0)
+        env.onEmit = { name, data ->
+            env.events += name to data
+            if (calls.incrementAndGet() == 1) {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+        }
+        env.module.initialize()
+        env.awaitSubscribed()
+        env.emit(row(uploaded = 1))
+        assertTrue("UT-MOD-043 first event started", entered.await(5, TimeUnit.SECONDS))
+        env.emit(row(uploaded = 2))
+        env.emit(row(uploaded = 3))
+        env.emit(row(RunState.CANCELLED, uploaded = 3, finishedAt = t0 + 1000))
+        release.countDown()
+
+        waitUntil("final event") { env.stores().lastOrNull()?.get("state") == "CANCELLED" }
+        val s = env.stores()
+        assertEquals("UT-MOD-043 first uploaded", 1, (s[0]["uploaded"] as Number).toInt())
+        assertEquals("UT-MOD-043 last state", "CANCELLED", s.last()["state"])
+        assertEquals("UT-MOD-043 last uploaded", 3, (s.last()["uploaded"] as Number).toInt())
+        assertNotNull("UT-MOD-043 last finishedAt", s.last()["finishedAt"])
+        assertTrue("UT-MOD-043 at most 4 events", s.size <= 4)
+        val uploaded = s.map { (it["uploaded"] as Number).toInt() }
+        assertEquals("UT-MOD-043 order kept", uploaded.sorted(), uploaded)
+    }
+
+    @Test
+    fun `UT-MOD-044 1 件の送信に失敗しても購読を続ける`() {
+        val env = Env()
+        val calls = AtomicInteger(0)
+        env.onEmit = { name, data ->
+            env.events += name to data
+            if (calls.incrementAndGet() == 1) throw RuntimeException("js gone")
+        }
+        env.module.initialize()
+        env.awaitSubscribed()
+        env.emit(row(uploaded = 1))
+        waitUntil("first call") { calls.get() >= 1 }
+        env.emit(row(uploaded = 2))
+        waitUntil("second call") { calls.get() >= 2 }
+
+        assertEquals("UT-MOD-044 call count", 2, calls.get())
+        waitUntil("warn log") { env.lines(AppLogger.Level.WARN).isNotEmpty() }
+        val warns = env.lines(AppLogger.Level.WARN)
+        assertEquals("UT-MOD-044 warn count", 1, warns.size)
+        assertTrue("UT-MOD-044 warn text", warns[0].message.contains("could not send a progress event: js gone"))
+        assertTrue("UT-MOD-044 warn code", warns[0].message.contains("code=E_UNEXPECTED"))
+    }
+
+    @Test
+    fun `UT-MOD-045 上流のフローが失敗しても落ちずにログを残す`() {
+        val env = Env()
+        val boom = IllegalStateException("db closed")
+        every { env.dao.observeLatest() } returns flow { throw boom }
+        env.module.initialize()
+
+        waitUntil("error log") { env.lines(AppLogger.Level.ERROR).isNotEmpty() }
+        val errors = env.lines(AppLogger.Level.ERROR)
+        assertEquals("UT-MOD-045 error count", 1, errors.size)
+        assertTrue("UT-MOD-045 text", errors[0].message.contains("progress events stopped"))
+        assertTrue("UT-MOD-045 code", errors[0].message.contains("code=E_UNEXPECTED"))
+        // Coroutines may hand back a recovered copy of the exception, so compare type and message.
+        val logged = errors[0].error
+        assertTrue("UT-MOD-045 throwable type", logged is IllegalStateException)
+        assertEquals("UT-MOD-045 throwable message", boom.message, logged?.message)
+        assertEquals("UT-MOD-045 no events", 0, env.events.size)
+    }
+
+    @Test
+    fun `UT-MOD-046 invalidate 後は進捗イベントを送らない`() {
+        val env = Env()
+        env.module.initialize()
+        env.awaitSubscribed()
+        env.emit(row(uploaded = 1))
+        waitUntil("first event") { env.events.size >= 1 }
+        env.module.invalidate()
+        env.emit(row(uploaded = 2))
+
+        Thread.sleep(1000) // waiting is used only to confirm that nothing is sent
+        assertEquals("UT-MOD-046 event count", 1, env.events.size)
+    }
+
+    @Test
+    fun `UT-MOD-047 addListener と removeListeners は何もしない`() {
+        val env = Env()
+        env.module.addListener("onBatchProgress")
+        env.module.removeListeners(1.0)
+        env.module.initialize()
+        env.awaitSubscribed()
+        env.emit(row(RunState.QUEUED, total = 0, uploaded = 0, failed = 0, unknown = 0))
+        waitUntil("event after removeListeners") { env.events.size >= 1 }
+
+        assertEquals("UT-MOD-047 name", "onBatchProgress", env.events[0].first)
+        assertEquals("UT-MOD-047 state", "QUEUED", env.stores()[0]["state"])
+    }
+
+    @Test
+    fun `UT-MOD-048 ある呼び出しの失敗が他の呼び出しに影響しない`() {
+        val env = Env()
+        coEvery { env.dao.latest() } throws IllegalStateException("db closed")
+        env.module.initialize()
+        env.awaitSubscribed()
+        val p1 = env.promise()
+        val p2 = env.promise()
+        env.module.getBatchStatus(p1)
+        env.module.startBatch(p2)
+        env.emit(row())
+
+        expectRejected("UT-MOD-048 p1", p1, "E_UNEXPECTED")
+        verify(exactly = 1, timeout = 5000) { p2.resolve("run-1") }
+        waitUntil("progress event") { env.events.size >= 1 }
+        assertEquals("UT-MOD-048 event name", "onBatchProgress", env.events[0].first)
     }
 }

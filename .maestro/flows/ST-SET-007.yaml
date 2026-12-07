@@ -1,0 +1,89 @@
+appId: com.snapsort
+name: ST-SET-007 リージョン・バケット名・ID プール ID の形式が違うと項目ごとにエラーが出る
+tags:
+  - system
+  - settings
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-007（Pictures/snapsort-test を作る）。
+# 入力値は仕様書の誤入力例（実在の値は使わない）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow: ../subflows/goto-settings.yaml
+# 前提: 対象フォルダを選択済み
+- runFlow:
+    file: ../subflows/pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+
+# 手順 1-2
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-region
+      VALUE: "Tokyo"
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-bucket
+      VALUE: "AB"
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-prefix
+      VALUE: "snapsort"
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-pool
+      VALUE: "abc"
+- runFlow: ../subflows/tap-save.yaml
+
+# 手順 3
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-region
+      MESSAGE: "リージョンの形式が正しくありません（例: ap-northeast-1）"
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-bucket
+      MESSAGE: "バケット名の形式が正しくありません"
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-pool
+      MESSAGE: "ID プール ID の形式が正しくありません"
+- runFlow:
+    file: ../subflows/assert-no-field-error.yaml
+    env:
+      FIELD_ID: input-prefix
+- assertNotVisible: "設定を保存しました"
+
+# 手順 4: リージョンを直し、バケット名を大文字・下線入りにして保存
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-region
+      VALUE: "ap-northeast-1"
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-bucket
+      VALUE: "Snapsort_Photos"
+- runFlow: ../subflows/tap-save.yaml
+
+# 手順 5: リージョンのエラーは消え、バケット名には残る
+- runFlow:
+    file: ../subflows/assert-no-field-error.yaml
+    env:
+      FIELD_ID: input-region
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-bucket
+      MESSAGE: "バケット名の形式が正しくありません"
+- assertNotVisible: "設定を保存しました"
+- takeScreenshot: ST-SET-007_END

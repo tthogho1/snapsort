@@ -1,0 +1,13 @@
+appId: com.snapsort
+---
+# 設定画面の入力欄を空にする。入力: FIELD_ID。
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: ${FIELD_ID}
+- tapOn:
+    id: ${FIELD_ID}
+- eraseText: 100
+- tapOn:
+    id: ${FIELD_ID}
+- eraseText: 100

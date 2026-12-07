@@ -1,0 +1,44 @@
+appId: com.snapsort
+name: ST-BATCH-019 アプリを終了して開き直しても、前回の結果が表示され、再び処理を開始できる
+tags:
+  - system
+  - batch
+  - aws
+---
+# 事前準備: scripts/prepare-case.sh ST-BATCH-019（3 枚）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。後始末: S3 の削除（scripts/s3-cleanup.sh）。
+# 前提（ST-BATCH-001 の直後の状態）はこのフロー内で作る。
+- runFlow: ../subflows/setup-batch.yaml
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "完了しました。送信 3 件（うち unknown 1 件）、失敗 0 件"
+    timeout: 180000
+
+# 手順 1: 「前回の結果（… 開始）」の見出しを控える
+- copyTextFrom: "前回の結果（.* 開始）"
+- evalScript: ${output.heading1 = maestro.copiedText}
+
+# 手順 2-3: 完全終了 → 起動。同じ見出しと結果、対象フォルダ名あり、案内なし
+- stopApp
+- launchApp
+- runFlow: ../subflows/wait-ready.yaml
+- extendedWaitUntil:
+    visible: "完了しました。送信 3 件（うち unknown 1 件）、失敗 0 件"
+    timeout: 30000
+- copyTextFrom: "前回の結果（.* 開始）"
+- assertTrue: ${maestro.copiedText == output.heading1}
+- assertVisible:
+    id: home-folder-name
+    text: "snapsort-test"
+- assertNotVisible:
+    id: setup-banner
+
+# 手順 4: そのまま処理を開始できる（フォルダの選び直しを求められない）
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "未処理の写真はありませんでした"
+    timeout: 120000
+- assertNotVisible: "対象フォルダにアクセスできません.*"
+- takeScreenshot: ST-BATCH-019_END

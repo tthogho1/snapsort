@@ -1,19 +1,20 @@
 appId: com.snapsort
-name: ST-LAUNCH-003 一度終了して起動し直しても同じ表示になる
+name: ST-LAUNCH-003 一度終了して起動し直しても、ホーム画面が開きモデル情報が同じになる
 tags:
   - system
+  - launch
 ---
+# 事前準備なし（写真不要）。
+# 1 回目: 起動 → ホームが開く → 設定でモデル情報
 - launchApp:
     clearState: true
-- runFlow: ../subflows/assert-model-info.yaml
+- runFlow: ../subflows/check-home-then-model.yaml
 
-# 1 回目の終了 → 起動し直し
-- stopApp
-- launchApp
-- runFlow: ../subflows/assert-model-info.yaml
-
-# 2 回目の終了 → 起動し直し
-- stopApp
-- launchApp
-- runFlow: ../subflows/assert-model-info.yaml
+# 手順 3-6: 完全終了 → 起動し直しを 2 回。毎回ホームから始まり（前回の設定画面ではない）、同じ表示になる
+- repeat:
+    times: 2
+    commands:
+      - stopApp
+      - launchApp
+      - runFlow: ../subflows/check-home-then-model.yaml
 - takeScreenshot: ST-LAUNCH-003_END

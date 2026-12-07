@@ -1,0 +1,13 @@
+appId: com.snapsort
+---
+# ホーム画面が表示され、設定の読み込み（対象フォルダ欄の「…」）が終わるのを待つ。
+# デバッグビルドは Metro からバンドルを読むため待機は長め（固定待ちは使わない）。
+- extendedWaitUntil:
+    visible:
+      id: start-button
+    timeout: 60000
+- extendedWaitUntil:
+    notVisible:
+      id: home-folder-name
+      text: "…"
+    timeout: 15000

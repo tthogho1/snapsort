@@ -1,0 +1,9 @@
+appId: com.snapsort
+---
+# hideKeyboard は使わない: キーボードが出ていないと「戻る」が押され、アプリが閉じる。
+- tapOn:
+    id: tab-home
+- extendedWaitUntil:
+    visible:
+      id: home-folder-name
+    timeout: 10000

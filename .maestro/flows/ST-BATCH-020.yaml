@@ -1,0 +1,51 @@
+appId: com.snapsort
+name: ST-BATCH-020 通知の許可を求められ、許可すると処理が進む
+tags:
+  - system
+  - batch
+  - aws
+  - permission
+---
+# 事前準備: scripts/prepare-case.sh ST-BATCH-020（3 枚）。Android 13 以上のエミュレータ。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。後始末: S3 の削除（scripts/s3-cleanup.sh）。
+# 通知の権限は「未設定」で起動する（Maestro 既定の全許可にしない）。
+# システムの許可画面は OS で文言が変わるため、英語・日本語の正規表現で押す。
+- launchApp:
+    clearState: true
+    permissions:
+      all: unset
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow:
+    file: ../subflows/configure-valid.yaml
+    env:
+      FOLDER_NAME: snapsort-test
+
+# 手順 1-2: 「処理を開始」→ 通知の許可を求める画面
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "Allow|許可"
+    timeout: 30000
+- assertVisible: ".*(notifications|通知).*"
+- takeScreenshot: ST-BATCH-020_DIALOG
+
+# 手順 3: 「許可」→ ホーム画面に戻り処理が進む
+- tapOn: "Allow|許可"
+- extendedWaitUntil:
+    visible:
+      id: start-button
+    timeout: 30000
+
+# 手順 4
+- extendedWaitUntil:
+    visible: "完了しました。送信 3 件（うち unknown 1 件）、失敗 0 件"
+    timeout: 180000
+
+# 2 回目以降は許可を求められない
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "未処理の写真はありませんでした"
+    timeout: 120000
+- assertNotVisible: "Allow|許可"
+- takeScreenshot: ST-BATCH-020_END

@@ -1,0 +1,25 @@
+appId: com.snapsort
+---
+# 設定画面から「フォルダを選択」を押し、何も選ばずに戻るボタンで抜ける。
+# 前回の位置がフォルダの中だと戻るボタンは 1 つ上へ戻るだけなので、アプリへ戻るまで繰り返す。
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: pick-folder-button
+- tapOn:
+    id: pick-folder-button
+- extendedWaitUntil:
+    notVisible:
+      id: pick-folder-button
+    timeout: 15000
+- repeat:
+    times: 8
+    while:
+      notVisible:
+        id: pick-folder-button
+    commands:
+      - back
+- extendedWaitUntil:
+    visible:
+      id: pick-folder-button
+    timeout: 15000

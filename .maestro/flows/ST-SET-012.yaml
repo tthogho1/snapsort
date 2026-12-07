@@ -1,0 +1,63 @@
+appId: com.snapsort
+name: ST-SET-012 アプリを終了して開き直しても、フォルダと入力値が残っている
+tags:
+  - system
+  - settings
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-012（Pictures/snapsort-test を作る）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。
+# 前提（ST-SET-011 の後の状態）はこのフロー内で作る。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow:
+    file: ../subflows/configure-valid.yaml
+    env:
+      FOLDER_NAME: snapsort-test
+
+# 手順 1-2: 完全終了 → 起動。案内なし、フォルダ名あり、「処理を開始」が押せる
+- stopApp
+- launchApp
+- runFlow: ../subflows/wait-ready.yaml
+- assertNotVisible:
+    id: setup-banner
+- assertVisible:
+    id: home-folder-name
+    text: "snapsort-test"
+- assertVisible:
+    id: start-button
+    enabled: true
+
+# 手順 3: 保存した値が入っている
+- runFlow: ../subflows/goto-settings.yaml
+- assertVisible:
+    id: folder-name
+    text: "snapsort-test"
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: input-region
+- assertVisible:
+    id: input-region
+    text: ${REGION}
+- assertVisible:
+    id: input-bucket
+    text: ${BUCKET}
+- assertVisible:
+    id: input-prefix
+    text: ${BASE_PREFIX}
+- assertVisible:
+    id: input-pool
+    text: ${POOL_ID}
+
+# 手順 4: 再入力・フォルダの選び直しなしで接続テストが成功する
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: test-button
+- tapOn:
+    id: test-button
+- extendedWaitUntil:
+    visible: "接続できました"
+    timeout: 30000
+- takeScreenshot: ST-SET-012_END

@@ -1,243 +1,201 @@
 /**
- * @format
- * 単体テスト: docs/tests/unit/app.md (UT-APP-001〜011)
+ * App screens with the TurboModule mocked (detailed-design 8: RN screens and hooks — setup
+ * banner, button states, progress, summaries, input errors).
  */
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import App from '../src/App';
 import NativeSnapSort from '../src/specs/NativeSnapSort';
-import {
-  LOADING_TEXT,
-  byTestId,
-  deferred,
-  errorText,
-  flush,
-  hasText,
-  renderApp,
-  rerenderApp,
-  texts,
-  unmountApp,
-} from '../src/test/appTestUtils';
+import { COMPLETE_SETTINGS, createNativeMock, emitProgress, status } from '../src/test/mockSnapSort';
 
 jest.mock('../src/specs/NativeSnapSort', () => ({
   __esModule: true,
-  default: { getModelInfo: jest.fn() },
+  default: require('../src/test/mockSnapSort').createNativeMock(),
 }));
 
-const getModelInfo = NativeSnapSort.getModelInfo as jest.Mock;
+const native = NativeSnapSort as unknown as ReturnType<typeof createNativeMock>;
+const defaults = createNativeMock();
 
-// Node's process (no @types/node in tsconfig): typed via globalThis.
-const nodeProcess = (
-  globalThis as unknown as {
-    process: {
-      on(event: string, listener: (reason: unknown) => void): void;
-      off(event: string, listener: (reason: unknown) => void): void;
-    };
+const isDisabled = (testID: string) =>
+  screen.getByTestId(testID).props.accessibilityState?.disabled === true;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  // Reset per-test overrides to the default behaviour.
+  for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
+    (native[key] as jest.Mock).mockImplementation(defaults[key].getMockImplementation());
   }
-).process;
+});
 
-const OK = { name: 'yolo26n-coco', version: '1', numClasses: 80, inputSize: 640 };
-
-describe('App', () => {
-  beforeEach(() => {
-    jest.resetAllMocks();
-  });
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  it('UT-APP-001 読み込み中はロード表示が出て、モデル情報・エラーは出ない', async () => {
-    getModelInfo.mockReturnValue(new Promise(() => {}));
-
-    const root = await renderApp();
-
-    expect(hasText(root, 'snapsort')).toBe(true);
-    expect(hasText(root, LOADING_TEXT)).toBe(true);
-    expect(byTestId(root, 'model-info')).toHaveLength(0);
-    expect(byTestId(root, 'model-error')).toHaveLength(0);
+describe('Home', () => {
+  it('opens on Home with the setup banner and start disabled when settings are missing', async () => {
+    await render(<App />);
+    expect(await screen.findByTestId('setup-banner')).toBeTruthy();
+    expect(screen.getByText('対象フォルダと S3 の設定を行ってください')).toBeTruthy();
+    expect(screen.getByTestId('home-folder-name')).toHaveTextContent('未設定');
+    expect(isDisabled('start-button')).toBe(true);
   });
 
-  it('UT-APP-002 成功するとモデル名・バージョン・クラス数・入力サイズを表示する', async () => {
-    getModelInfo.mockResolvedValue(OK);
+  it('the banner action opens Settings', async () => {
+    await render(<App />);
+    await fireEvent.press(await screen.findByTestId('setup-banner-action'));
+    expect(await screen.findByTestId('settings-screen')).toBeTruthy();
+  });
 
-    const root = await renderApp();
+  it('with complete settings, start runs the batch and progress events update the panel', async () => {
+    native.getSettings.mockResolvedValue(COMPLETE_SETTINGS);
+    native.getBatchStatus.mockResolvedValueOnce(null).mockResolvedValue(status({ state: 'QUEUED', total: 0 }));
+    await render(<App />);
+    await waitFor(() => expect(isDisabled('start-button')).toBe(false));
+    expect(screen.queryByTestId('setup-banner')).toBeNull();
+    expect(screen.getByTestId('home-folder-name')).toHaveTextContent('photos');
 
-    expect(byTestId(root, 'model-info')).toHaveLength(1);
-    expect(texts(root)).toEqual(
-      expect.arrayContaining([
-        'モデル: yolo26n-coco@1',
-        'クラス数: 80',
-        '入力サイズ: 640',
-      ]),
+    await fireEvent.press(screen.getByTestId('start-button'));
+    expect(native.startBatch).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('開始しています…')).toBeTruthy();
+
+    await act(async () => emitProgress(status({ total: 10, processed: 3, uploaded: 2, failed: 1, unknown: 1 })));
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('写真を分類しています（3 / 10）');
+    expect(screen.getByTestId('count-uploaded')).toHaveTextContent('2');
+    expect(screen.getByTestId('count-unknown')).toHaveTextContent('1');
+    expect(screen.getByTestId('count-failed')).toHaveTextContent('1');
+    expect(isDisabled('start-button')).toBe(true);
+
+    await act(async () =>
+      emitProgress(status({ state: 'SUCCEEDED', total: 10, processed: 10, uploaded: 9, failed: 1, unknown: 1 })),
     );
-    expect(hasText(root, LOADING_TEXT)).toBe(false);
-    expect(byTestId(root, 'model-error')).toHaveLength(0);
+    expect(screen.queryByTestId('progress-panel')).toBeNull();
+    expect(screen.getByText('完了しました。送信 9 件（うち unknown 1 件）、失敗 1 件')).toBeTruthy();
+    expect(screen.getByText('失敗した写真は、次回の処理で再送します')).toBeTruthy();
+    expect(isDisabled('start-button')).toBe(false);
   });
 
-  it('UT-APP-003 失敗するとエラーコード付きのエラー表示になる', async () => {
-    getModelInfo.mockRejectedValue({ code: 'MODEL_INVALID' });
-
-    const root = await renderApp();
-
-    expect(byTestId(root, 'model-error')).toHaveLength(1);
-    expect(hasText(root, errorText('MODEL_INVALID'))).toBe(true);
-    expect(hasText(root, LOADING_TEXT)).toBe(false);
-    expect(byTestId(root, 'model-info')).toHaveLength(0);
+  it('cancel calls cancelBatch and disables itself', async () => {
+    native.getSettings.mockResolvedValue(COMPLETE_SETTINGS);
+    native.getBatchStatus.mockResolvedValue(status({ processed: 1 }));
+    await render(<App />);
+    await fireEvent.press(await screen.findByTestId('cancel-button'));
+    expect(native.cancelBatch).toHaveBeenCalledTimes(1);
+    expect(isDisabled('cancel-button')).toBe(true);
   });
 
-  it.each(['MODEL_INVALID', 'E_UNEXPECTED', 'INFERENCE_ERROR', 'X'])(
-    'UT-APP-004 いろいろなエラーコードをそのまま表示する (%s)',
-    async code => {
-      getModelInfo.mockRejectedValue({ code });
-
-      const root = await renderApp();
-
-      expect(texts(root).some(t => t.includes(`（${code}）`))).toBe(true);
-      expect(hasText(root, errorText(code))).toBe(true);
-    },
-  );
-
-  it.each<[string, unknown]>([
-    ['Error(code なし)', new Error('x')],
-    ['{}', {}],
-    ['undefined', undefined],
-    ['null', null],
-    ['文字列', '文字列'],
-    ['{ code: undefined }', { code: undefined }],
-  ])(
-    'UT-APP-005 code を持たないエラーは E_UNEXPECTED として表示する (%s)',
-    async (_label, reason) => {
-      getModelInfo.mockImplementation(() => Promise.reject(reason));
-
-      const root = await renderApp();
-
-      expect(hasText(root, errorText('E_UNEXPECTED'))).toBe(true);
-      expect(byTestId(root, 'model-error')).toHaveLength(1);
-    },
-  );
-
-  it('UT-APP-006 code が空文字のときは E_UNEXPECTED を表示する', async () => {
-    getModelInfo.mockRejectedValue({ code: '' });
-
-    const root = await renderApp();
-
-    expect(byTestId(root, 'model-error')).toHaveLength(1);
-    expect(hasText(root, errorText('E_UNEXPECTED'))).toBe(true);
+  it('shows why the last run failed', async () => {
+    native.getSettings.mockResolvedValue(COMPLETE_SETTINGS);
+    native.getBatchStatus.mockResolvedValue(status({ state: 'FAILED', errorCode: 'FOLDER_PERMISSION_LOST' }));
+    await render(<App />);
+    expect(
+      await screen.findByText('対象フォルダにアクセスできません。設定画面でフォルダを選び直してください'),
+    ).toBeTruthy();
   });
 
-  it('UT-APP-007 getModelInfo はマウント時に 1 回だけ呼ばれる', async () => {
-    getModelInfo.mockResolvedValue(OK);
+  it('a rejected start shows a toast', async () => {
+    native.getSettings.mockResolvedValue(COMPLETE_SETTINGS);
+    native.startBatch.mockRejectedValueOnce({ code: 'E_UNEXPECTED' });
+    await render(<App />);
+    await waitFor(() => expect(isDisabled('start-button')).toBe(false));
+    await fireEvent.press(screen.getByTestId('start-button'));
+    expect(await screen.findByText('予期しないエラーが発生しました')).toBeTruthy();
+  });
+});
 
-    const root = await renderApp();
-    const before = texts(root);
-    await rerenderApp(root);
-    await rerenderApp(root);
+describe('Settings', () => {
+  const openSettings = async () => {
+    await render(<App />);
+    await fireEvent.press(await screen.findByTestId('tab-settings'));
+    await screen.findByTestId('settings-screen');
+  };
 
-    expect(getModelInfo).toHaveBeenCalledTimes(1);
-    expect(texts(root)).toEqual(before);
-    expect(byTestId(root, 'model-info')).toHaveLength(1);
+  it('fills the form with saved values and shows the model info', async () => {
+    native.getSettings.mockResolvedValue(COMPLETE_SETTINGS);
+    await openSettings();
+    await waitFor(() => expect(screen.getByTestId('input-bucket').props.value).toBe('snapsort-photos'));
+    expect(screen.getByTestId('folder-name')).toHaveTextContent('photos');
+    expect(screen.getByTestId('threshold-value')).toHaveTextContent('0.50');
+    expect(await screen.findByText('yolo26n-coco@1（80 クラス）')).toBeTruthy();
+    expect(screen.getByText('ライセンス: AGPL-3.0')).toBeTruthy();
   });
 
-  describe('UT-APP-008 アンマウント後に決着してもエラーや警告が出ない', () => {
-    let unhandled: unknown[];
-    const onUnhandled = (reason: unknown) => {
-      unhandled.push(reason);
-    };
-
-    beforeEach(() => {
-      unhandled = [];
-      nodeProcess.on('unhandledRejection', onUnhandled);
+  it('shows native field errors under each field', async () => {
+    native.saveSettings.mockResolvedValueOnce({
+      ok: false,
+      errors: [
+        { field: 'targetFolderUri', code: 'V_FOLDER_REQUIRED' },
+        { field: 'awsRegion', code: 'V_REGION_FORMAT' },
+        { field: 'identityPoolId', code: 'V_POOL_REGION_MISMATCH' },
+      ],
     });
-    afterEach(() => {
-      nodeProcess.off('unhandledRejection', onUnhandled);
-    });
+    await openSettings();
+    await fireEvent.changeText(screen.getByTestId('input-region'), 'tokyo');
+    await fireEvent.press(screen.getByTestId('save-button'));
 
-    it('UT-APP-008 A: アンマウント後に resolve', async () => {
-      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
-      const d = deferred<typeof OK>();
-      getModelInfo.mockReturnValue(d.promise);
-
-      const root = await renderApp();
-      await unmountApp(root);
-      await flush(() => d.resolve(OK));
-      await new Promise<void>(r => setImmediate(r));
-
-      expect(errorSpy).not.toHaveBeenCalled();
-      expect(unhandled).toHaveLength(0);
-    });
-
-    it('UT-APP-008 B: アンマウント後に reject', async () => {
-      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
-      const d = deferred<typeof OK>();
-      getModelInfo.mockReturnValue(d.promise);
-
-      const root = await renderApp();
-      await unmountApp(root);
-      await flush(() => d.reject({ code: 'MODEL_INVALID' }));
-      await new Promise<void>(r => setImmediate(r));
-
-      expect(errorSpy).not.toHaveBeenCalled();
-      expect(unhandled).toHaveLength(0);
-    });
-  });
-
-  it('UT-APP-009 成功とエラーは同時に表示されない', async () => {
-    // 読み込み中
-    const d = deferred<typeof OK>();
-    getModelInfo.mockReturnValue(d.promise);
-    const loading = await renderApp();
-    expect(hasText(loading, LOADING_TEXT)).toBe(true);
-    expect(byTestId(loading, 'model-info')).toHaveLength(0);
-    expect(byTestId(loading, 'model-error')).toHaveLength(0);
-    await unmountApp(loading);
-
-    // 成功
-    getModelInfo.mockResolvedValue(OK);
-    const ready = await renderApp();
-    expect(byTestId(ready, 'model-info')).toHaveLength(1);
-    expect(hasText(ready, LOADING_TEXT)).toBe(false);
-    expect(byTestId(ready, 'model-error')).toHaveLength(0);
-    await unmountApp(ready);
-
-    // エラー
-    getModelInfo.mockRejectedValue({ code: 'MODEL_INVALID' });
-    const failed = await renderApp();
-    expect(byTestId(failed, 'model-error')).toHaveLength(1);
-    expect(hasText(failed, LOADING_TEXT)).toBe(false);
-    expect(byTestId(failed, 'model-info')).toHaveLength(0);
-  });
-
-  it('UT-APP-010 クラス数・入力サイズが 0 でも表示される', async () => {
-    getModelInfo.mockResolvedValue({
-      name: 'm',
-      version: '0',
-      numClasses: 0,
-      inputSize: 0,
-    });
-
-    const root = await renderApp();
-
-    expect(texts(root)).toEqual(
-      expect.arrayContaining(['モデル: m@0', 'クラス数: 0', '入力サイズ: 0']),
+    expect(native.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ awsRegion: 'tokyo', confidenceThreshold: 0.5 }),
     );
+    expect(await screen.findByTestId('input-region-error')).toHaveTextContent(
+      'リージョンの形式が正しくありません（例: ap-northeast-1）',
+    );
+    expect(screen.getByTestId('folder-error')).toHaveTextContent('対象フォルダを選択してください');
+    expect(screen.getByTestId('input-pool-error')).toHaveTextContent(
+      'ID プールのリージョンが、AWS リージョンと一致しません',
+    );
+    expect(screen.queryByTestId('input-bucket-error')).toBeNull();
   });
 
-  it('UT-APP-011 長いモデル名や特殊文字も表示できる', async () => {
-    getModelInfo.mockResolvedValueOnce({
-      name: '犬猫モデル<b>x</b>',
-      version: '1.0-β',
-      numClasses: 80,
-      inputSize: 640,
-    });
-    const special = await renderApp();
-    expect(hasText(special, 'モデル: 犬猫モデル<b>x</b>@1.0-β')).toBe(true);
-    await unmountApp(special);
+  it('editing a field clears its error', async () => {
+    native.saveSettings.mockResolvedValueOnce({ ok: false, errors: [{ field: 'bucket', code: 'V_REQUIRED' }] });
+    await openSettings();
+    await fireEvent.press(screen.getByTestId('save-button'));
+    expect(await screen.findByTestId('input-bucket-error')).toBeTruthy();
+    await fireEvent.changeText(screen.getByTestId('input-bucket'), 'b');
+    expect(screen.queryByTestId('input-bucket-error')).toBeNull();
+  });
 
-    const longName = 'a'.repeat(200);
-    getModelInfo.mockResolvedValueOnce({
-      name: longName,
-      version: '1',
-      numClasses: 80,
-      inputSize: 640,
-    });
-    const long = await renderApp();
-    expect(hasText(long, `モデル: ${longName}@1`)).toBe(true);
+  it('a successful save shows MSG-030', async () => {
+    await openSettings();
+    await fireEvent.press(screen.getByTestId('save-button'));
+    expect(await screen.findByText('設定を保存しました')).toBeTruthy();
+  });
+
+  it('save is blocked while a batch runs', async () => {
+    native.getSettings.mockResolvedValue(COMPLETE_SETTINGS);
+    native.getBatchStatus.mockResolvedValue(status({ state: 'RUNNING' }));
+    await openSettings();
+    expect(await screen.findByTestId('save-blocked')).toHaveTextContent('処理中は設定を変更できません');
+    expect(isDisabled('save-button')).toBe(true);
+    // Changing folders would release the folder the batch is reading.
+    expect(isDisabled('pick-folder-button')).toBe(true);
+  });
+
+  it('connection test uses saved settings and is disabled with unsaved edits', async () => {
+    native.getSettings.mockResolvedValue(COMPLETE_SETTINGS);
+    native.testConnection.mockResolvedValueOnce({ ok: false, errorCode: 'CREDENTIALS_ERROR' });
+    await openSettings();
+    await waitFor(() => expect(isDisabled('test-button')).toBe(false));
+    await fireEvent.press(screen.getByTestId('test-button'));
+    expect(
+      await screen.findByText('接続できませんでした。リージョンと ID プール ID を確認してください'),
+    ).toBeTruthy();
+
+    await fireEvent.changeText(screen.getByTestId('input-bucket'), 'other');
+    expect(isDisabled('test-button')).toBe(true);
+  });
+
+  it('picking a folder reloads the settings; a failure shows MSG-034', async () => {
+    native.pickTargetFolder.mockResolvedValueOnce({ uri: 'content://tree/new', name: 'new' });
+    await openSettings();
+    native.getSettings.mockResolvedValue({ ...COMPLETE_SETTINGS, targetFolderName: 'new' });
+    await fireEvent.press(screen.getByTestId('pick-folder-button'));
+    await waitFor(() => expect(screen.getByTestId('folder-name')).toHaveTextContent('new'));
+
+    native.pickTargetFolder.mockRejectedValueOnce({ code: 'E_PICK_FAILED' });
+    await fireEvent.press(screen.getByTestId('pick-folder-button'));
+    expect(await screen.findByText('フォルダを選択できませんでした')).toBeTruthy();
+  });
+});
+
+describe('Camera tab', () => {
+  it('shows the placeholder', async () => {
+    await render(<App />);
+    await fireEvent.press(await screen.findByTestId('tab-camera'));
+    expect(await screen.findByText('カメラは準備中です')).toBeTruthy();
   });
 });

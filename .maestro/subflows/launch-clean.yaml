@@ -1,0 +1,8 @@
+appId: com.snapsort
+---
+# アプリのデータを消去して起動し、ホーム画面の表示まで待つ（権限は Maestro 既定の全許可）。
+# 通知の許可ダイアログを検証するケース（ST-BATCH-020/021）はこのサブフローを使わず、
+# launchApp の permissions: { all: unset } を直接書く。
+- launchApp:
+    clearState: true
+- runFlow: wait-ready.yaml

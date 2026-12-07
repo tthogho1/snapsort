@@ -138,9 +138,11 @@ graph LR
 | 推論モデル | YOLO26n 検出モデル（COCO 80 クラス）。LiteRT 形式・FP32（NMS 不要の出力） | Ultralytics `model.export(format="litert", nms=False)`（`tools/export_model.py`）。`nms=False` を付けないと NMS が必要な生の出力になる。ファイルを小さくしたい場合は w8a32 にする |
 | 端末内データ | Room（処理記録）／DataStore（設定） | |
 | クラウド | Amazon S3、Amazon Cognito ID プール（ゲストアクセス）、IAM | 専用サーバーはなし |
+| AWS 構成管理 | Terraform 1.6 以上（AWS プロバイダ 6.x）。`infra/terraform/` | バケット・ID プール・ゲストロール・任意の費用アラートを作る。`terraform apply` は運用者が実行する |
 | AWS 連携 | AWS SDK for Kotlin（`cognitoidentity`、`s3`） | |
 | 単体テスト（ネイティブ側） | junit（JUnit 5 + Robolectric + MockK、`./gradlew testDebugUnitTest`） | 前処理・出力解析・ラベル決定・S3 キー生成・入力チェック・リトライ判定 |
-| 単体・結合テスト（UI 側） | jest（Jest + React Native Testing Library） | TurboModule はモックする |
+| 単体・結合テスト（UI 側） | jest（Jest + React Native Testing Library 14 + test-renderer） | TurboModule はモックする |
+| AWS 構成の検査 | `terraform fmt` / `validate` / `test`（AWS プロバイダをモック） | AWS に接続せずに、入力チェックとゲストの権限を確かめる |
 | 結合テスト（端末上） | android-instrumented（`./gradlew connectedDebugAndroidTest`） | 実モデルでの推論、Room、SAF、WorkManager |
 | 総合・画面連携テスト | Maestro | エミュレータ／実機で実行する。S3 は検証用バケットを使う |
 | 型検査 / Lint / フォーマッタ | tsc / ESLint / Prettier / ktlint / Android Lint | |
@@ -194,6 +196,7 @@ flowchart LR
 | 初期表示 | 画面表示 | `getSettings()` で設定がそろっているかを判定する。`getBatchStatus()` で、実行中の処理か前回の結果を表示する |
 | 処理開始 | 処理開始ボタン | 通知権限（Android 13 以上）がなければ要求する（拒否されても処理は続ける）。そのあと `startBatch()` を呼ぶ。実行中なら既存の処理を表示する |
 | 進捗更新 | `onBatchProgress` を受信 | 進捗表示を更新する。`state` が完了・失敗・中断になったら、前回の結果欄に反映する |
+| エラー表示 | `startBatch()` / `cancelBatch()` の失敗 | 画面下部に数秒で消えるメッセージ（トースト）で表示する |
 | 中断 | 中断ボタン | `cancelBatch()` を呼ぶ。処理中の 1 枚が終わった時点で止まる |
 
 #### SCR-02: カメラ画面
@@ -237,9 +240,11 @@ flowchart LR
 | アクション | トリガー | 処理内容 |
 | --- | --- | --- |
 | 初期表示 | 画面表示 | `getSettings()` と `getModelInfo()` を表示する |
-| フォルダ選択 | フォルダ選択ボタン | `pickTargetFolder()` を呼ぶ。選んだツリー URI の読み書き権限を永続化する（撮影写真の保存に書き込みも使う）。フォルダを変えた場合、以前のフォルダの権限は解放する |
-| 保存 | 保存ボタン | `saveSettings()` で、ネイティブ側の検証を正とする。エラーがあれば項目ごとに表示する。一括処理の実行中は保存できない |
-| 接続テスト | 接続テストボタン | `testConnection()` を呼ぶ。Cognito から一時認証情報が取得できるかだけを確認する。S3 への書き込み権限は、実際の送信で確認する |
+| フォルダ選択 | フォルダ選択ボタン | `pickTargetFolder()` を呼ぶ。選んだツリー URI の読み書き権限を永続化する（撮影写真の保存に書き込みも使う）。フォルダを変えた場合、以前のフォルダの権限は解放する。一括処理の実行中は選べない（実行中のフォルダの権限を解放してしまうため。ボタンも押せなくする） |
+| 保存 | 保存ボタン | `saveSettings()` で、ネイティブ側の検証を正とする。エラーがあれば項目ごとに表示する。一括処理の実行中は保存できない（ボタンも押せなくする） |
+| 入力中の画面移動 | タブの切り替え | 未保存の入力は保持する。保存済みの値で入力欄を埋め直すのは、未保存の変更がないときだけ |
+| 接続テスト | 接続テストボタン | `testConnection()` を呼ぶ。Cognito から一時認証情報が取得できるかだけを確認する。S3 への書き込み権限は、実際の送信で確認する。保存済みの設定で確認するため、未保存の変更がある間は押せない |
+| 結果の表示 | 保存・接続テスト・フォルダ選択の完了 | 画面下部に数秒で消えるメッセージ（トースト）で表示する。画面をスクロールしていても見える位置に出す |
 
 ---
 
@@ -264,7 +269,7 @@ flowchart LR
 
 | 種別 | 名前 | ペイロード / props | 概要 |
 | --- | --- | --- | --- |
-| イベント（Native → JS） | `onBatchProgress` | `BatchStatus` | 写真 1 枚の処理が終わるごとと、状態が変わったときに通知する |
+| イベント（Native → JS） | `onBatchProgress` | `BatchStatus` | 写真 1 枚の処理が終わるごとと、状態が変わったときに通知する。実行記録（`batch_run`）の最新行を監視して送るため、中断後に書かれる最終状態も必ず届く |
 | コンポーネント | `SnapCameraView` | `active: boolean` | `true` の間、カメラを動かす（Preview + ImageCapture） |
 | コマンド | `SnapCameraView.takePhoto()` | なし | 撮影して対象フォルダに保存する |
 | イベント（コンポーネント） | `onCaptureResult` | `CaptureResult` | 撮影 1 枚の保存結果 |
@@ -320,6 +325,8 @@ flowchart LR
   4. 対象件数を確定し、進捗を通知する。
   5. 1 枚ずつ `PhotoProcessor.process()` を呼ぶ（6 の流れ）。1 枚ごとに進捗を更新する。取り消されたら、その 1 枚が終わった時点で止める。
   6. 終了時に `batch_run` を更新する（`SUCCEEDED` / `CANCELLED` / `FAILED`）。
+     - 取り消しが最後の 1 枚の後に届いた場合（未処理が残っていない場合）は `SUCCEEDED` とする。
+     - 利用者の取り消しではなく、システムが処理を止めた場合（実行時間の上限・制約の変化など）は、`RUNNING` のまま残す。WorkManager が同じ実行を再開し、その回の件数は 0 から数え直す（送信済みの写真は対象から外れる）。
 - **PhotoProcessor の流れ（1 枚分）**:
   1. 処理記録を `PENDING` で作る（すでにあれば再利用する）。
   2. 画像を読み込む。長辺が 640 以上になる範囲で縮小して読み込み、EXIF の回転を反映する。
@@ -335,7 +342,7 @@ flowchart LR
     - 認証情報の期限切れ（`ExpiredToken`）: 認証情報を取り直して 1 回だけ再試行する。
     - 403（権限なし）や設定誤り: 再試行せず `FAILED`（`UPLOAD_FORBIDDEN` など）にする。
   - **ネットワークがない**: 分類だけ行い、送信は `FAILED`（`NETWORK_UNAVAILABLE`）にする。次回の一括処理で再送する。
-  - **アプリのプロセスが終了した**: `PENDING` のまま残った写真は、次回の対象になる。
+  - **アプリのプロセスが終了した**: `PENDING` のまま残った写真は、次回の対象になる。WorkManager が実行を再開しないまま `QUEUED` / `RUNNING` で残った実行記録は、次の起動時に閉じる（`FAILED` または `CANCELLED`）。
 
 ---
 
@@ -391,7 +398,7 @@ flowchart LR
 
   | キー | 値の例 |
   | --- | --- |
-  | `x-amz-meta-label` | `dog` |
+  | `x-amz-meta-label` | `dog`（キーの `label` と同じく置き換えた値。S3 のメタデータは ASCII に限られるため） |
   | `x-amz-meta-confidence` | `0.9132`（`unknown` のときは最大の信頼度。検出がなければ `0`） |
   | `x-amz-meta-model` | `yolo26n-coco@1` |
   | `x-amz-meta-captured-at` | `2026-12-05T10:15:30+09:00` |
@@ -438,6 +445,7 @@ erDiagram
     TEXT status
     TEXT label
     REAL confidence
+    INTEGER captured_at
     TEXT model_name
     TEXT s3_key
     TEXT error_code
@@ -464,7 +472,8 @@ erDiagram
 | last_modified | INTEGER | NOT NULL | 更新日時（エポックミリ秒） |
 | status | TEXT | NOT NULL, `PENDING` / `UPLOADED` / `FAILED` | 処理状態 |
 | label | TEXT | NULL 可 | 決定したラベル（未分類なら NULL） |
-| confidence | REAL | NULL 可 | 採用した信頼度 |
+| confidence | REAL | NULL 可 | 採用した信頼度（`unknown` のときは全検出の最大スコア。検出がなければ 0） |
+| captured_at | INTEGER | NULL 可 | 撮影日時（エポックミリ秒）。分類時に確定し、再送でも同じ値をメタデータに入れる |
 | model_name | TEXT | NULL 可 | 例: `yolo26n-coco@1` |
 | s3_key | TEXT | NULL 可 | 送信先キー（初回生成後は再送でも同じキーを使う） |
 | error_code | TEXT | NULL 可 | 最後のエラーコード |
@@ -533,7 +542,7 @@ s3://{bucket}/
 | カメラプレビュー | 2 秒以内 | CameraX をカメラ画面の表示時だけ起動する |
 | 分類 1 枚 | 1 秒以内（中程度の性能の arm64 端末） | 縮小して読み込む。Interpreter は実行ごとに 1 回だけ作って使い回す。CPU で 4 スレッド |
 | 撮影から保存完了 | 2 秒以内 | ImageCapture の出力を対象フォルダの OutputStream へ直接書き込む |
-| 1,000 枚の一括処理 | メモリ不足で落ちない | 1 枚ずつ読み込んで解放する。Bitmap を再利用する。送信はストリームで行う |
+| 1,000 枚の一括処理 | メモリ不足で落ちない | 1 枚ずつ読み込んで解放する（Bitmap は使い終わったら `recycle` する。再利用は、実測で目標に届かない場合に検討する）。送信はストリームで行う |
 
 - 送信は 1 枚ずつ順に行う（並列にしない）。端末と回線の負荷を抑えるため。
 - **カメラ撮影と一括処理が同時に動く場合**: 推論は一括処理からしか呼ばれないため、競合しない。一括処理の実行中に撮影した写真は、その実行の対象一覧が確定した後であれば、次回の対象になる。
@@ -545,11 +554,13 @@ s3://{bucket}/
 | 認証 | Cognito ID プールのゲストアクセス（拡張フロー: `GetId` → `GetCredentialsForIdentity`）。固定のアクセスキーはアプリに入れない |
 | 認可 | 未認証ロールのポリシーは、`s3:PutObject` だけを `arn:aws:s3:::{bucket}/{basePrefix}/*` に許可する（下記）。読み取り・一覧・削除・ACL 変更は許可しない |
 | 端末権限 | `CAMERA`、`INTERNET`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`POST_NOTIFICATIONS`（Android 13 以上）。ストレージ権限は使わず、SAF で選んだフォルダだけにアクセスする |
-| 通信 | HTTPS だけを使う（`usesCleartextTraffic=false`） |
+| 通信 | HTTPS だけを使う（`usesCleartextTraffic=false`）。バケットポリシーでも、HTTPS 以外のリクエストを拒否する |
 | 保存データ | S3 は Block Public Access を有効にし、SSE-S3 で保存する。端末内の設定・記録はアプリ専用の領域に置き、自動バックアップの対象から外す（`allowBackup=false`）。一時認証情報はメモリにだけ持つ |
 | ログ | 処理記録にエラー内容を残す。Logcat やリリースビルドに、認証情報や署名付きのリクエストを出力しない |
 | 監査 | S3 のサーバーアクセスログか、CloudTrail のデータイベントを、運用者の判断で有効にする |
-| 悪用リスク | ID プール ID は抜き取られうる前提とし、次の対策をとる。<br>・書き込みは指定フォルダへの PutObject だけに限る<br>・ライフサイクルルールを設定する<br>・AWS Budgets の費用アラートを設定する<br>運用手順書に記載する |
+| 悪用リスク | ID プール ID は抜き取られうる前提とし、次の対策をとる。<br>・書き込みは指定フォルダへの PutObject だけに限る<br>・ライフサイクルルールを設定する<br>・AWS Budgets の費用アラートを設定する<br>運用手順書（`infra/terraform/README.md`）に記載する |
+| AWS 構成 | `infra/terraform/` で作る（バケット・ID プール・ゲストロール・ロールの割り当て・任意の費用アラート）。ベースフォルダの `*` は、IAM のリソース指定ではワイルドカードになり書き込める範囲が広がるため、Terraform 側の入力チェックで拒否する（アプリの入力チェックでは許可したまま）。途中で止まったマルチパートアップロードは 1 日で削除する |
+| アプリの署名 | リリースビルドは、利用者が作った署名鍵で署名する。鍵とパスワードはリポジトリに入れず、手元の `~/.gradle/gradle.properties` か環境変数（`SNAPSORT_UPLOAD_*`）から読む。設定がなければ署名なしで出力し、デバッグ用の共有鍵では署名しない |
 
 **未認証ロールの IAM ポリシー（例）**
 
@@ -593,4 +604,4 @@ s3://{bucket}/
 - Kotlin のパッケージ構成とクラス設計（`PhotoProcessor`、`YoloClassifier`、`S3Uploader`、`CredentialsProvider`、`BatchWorker`、Repository）。
 - AWS SDK for Kotlin を Android で使うための Gradle 設定（依存の除外、minSdk、R8 ルール）。
 - エラーコードの一覧と、画面に表示する文言。
-- AWS 側リソースの構築手順（S3・ID プール・IAM ロール）。
+- AWS 側リソースの構築手順（S3・ID プール・IAM ロール）。→ 確定: Terraform（`infra/terraform/`。手順は同ディレクトリの README）。

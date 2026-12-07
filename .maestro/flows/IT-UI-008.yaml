@@ -1,9 +1,0 @@
-appId: com.snapsort
-name: IT-UI-008 実アプリでモデル情報が実値で表示される
-tags:
-  - integration
----
-- launchApp:
-    clearState: true
-- runFlow: ../subflows/assert-model-info.yaml
-- takeScreenshot: IT-UI-008_END

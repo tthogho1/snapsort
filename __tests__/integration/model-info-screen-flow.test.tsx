@@ -1,139 +1,168 @@
 /**
- * @format
- * 結合テスト: docs/tests/integration/model-info-screen-flow.md (IT-UI-001〜007, jest 分)
- * 画面(App) と TurboModule(NativeSnapSort) の契約を、TurboModule をモックして確認する。
+ * Model info flow: the model information section of SettingsScreen <-> mocked TurboModule
+ * (getModelInfo), rendered through the real <App />.
+ * Spec: docs/tests/integration/model-info-screen-flow.md (IT-MI-001..007).
  */
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { Linking } from 'react-native';
+import App from '../../src/App';
+import { MSG } from '../../src/messages';
 import NativeSnapSort from '../../src/specs/NativeSnapSort';
+import { goToTab, isDisabled, press, settled } from '../../src/test/flowHelpers';
 import {
-  LOADING_TEXT,
-  byTestId,
+  COMPLETE_SETTINGS,
+  createNativeMock,
   deferred,
-  errorText,
-  flush,
-  hasText,
-  renderApp,
-  rerenderApp,
-  texts,
-  unmountApp,
-} from '../../src/test/appTestUtils';
+  resetNativeMock,
+} from '../../src/test/mockSnapSort';
+import type { ModelInfo } from '../../src/types';
 
 jest.mock('../../src/specs/NativeSnapSort', () => ({
   __esModule: true,
-  default: { getModelInfo: jest.fn() },
+  default: require('../../src/test/mockSnapSort').createNativeMock(),
 }));
 
-const getModelInfo = NativeSnapSort.getModelInfo as jest.Mock;
+const native = NativeSnapSort as unknown as ReturnType<typeof createNativeMock>;
 
-const OK = { name: 'yolo26n-coco', version: '1', numClasses: 80, inputSize: 640 };
+const MODEL: ModelInfo = { name: 'yolo26n-coco', version: '1', numClasses: 80, inputSize: 640 };
+const SOURCE_URL = 'https://github.com/tthogho1/snapsort';
 
-describe('モデル情報表示フロー（画面 → TurboModule）', () => {
-  beforeEach(() => {
-    jest.resetAllMocks();
-  });
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
+beforeEach(() => {
+  resetNativeMock(native);
+  native.getModelInfo.mockResolvedValue(MODEL);
+});
 
-  it('IT-UI-001 取得中は「読み込み中」の文言が出る', async () => {
-    getModelInfo.mockReturnValue(new Promise(() => {}));
+afterEach(() => {
+  jest.restoreAllMocks();
+});
 
-    const root = await renderApp();
+async function openSettings() {
+  const view = await render(<App />);
+  await goToTab('settings');
+  await screen.findByTestId('settings-screen');
+  return view;
+}
 
-    expect(hasText(root, LOADING_TEXT)).toBe(true);
-    expect(byTestId(root, 'model-info')).toHaveLength(0);
-    expect(byTestId(root, 'model-error')).toHaveLength(0);
-  });
+const modelInfo = () => screen.getByTestId('model-info');
 
-  it('IT-UI-002 成功時にモデル名・クラス数・入力サイズが表示される', async () => {
-    getModelInfo.mockResolvedValue(OK);
+describe('IT-MI モデル情報表示フロー', () => {
+  it('IT-MI-001 成功時に「名前@版（N クラス）」とライセンス・ソース URL が表示される', async () => {
+    await openSettings();
 
-    const root = await renderApp();
-
-    expect(byTestId(root, 'model-info')).toHaveLength(1);
-    expect(texts(root)).toEqual(
-      expect.arrayContaining([
-        'モデル: yolo26n-coco@1',
-        'クラス数: 80',
-        '入力サイズ: 640',
-      ]),
-    );
-    expect(hasText(root, LOADING_TEXT)).toBe(false);
+    expect(await screen.findByText('yolo26n-coco@1（80 クラス）')).toBeOnTheScreen();
+    expect(screen.getByText('ライセンス: AGPL-3.0')).toBeOnTheScreen();
+    expect(screen.getByText(SOURCE_URL)).toBeOnTheScreen();
+    expect(screen.queryByText(/640/)).toBeNull();
   });
 
-  it('IT-UI-003 MODEL_INVALID で reject されるとコード付きのエラー文言が表示される', async () => {
-    getModelInfo.mockRejectedValue({ code: 'MODEL_INVALID' });
+  it('IT-MI-002 取得中は「—」が出て、ライセンスと URL は出ており、入力と保存が使える', async () => {
+    native.getModelInfo.mockReturnValue(new Promise<ModelInfo>(() => {}));
+    await openSettings();
+    await waitFor(() => expect(native.getModelInfo).toHaveBeenCalledTimes(1));
 
-    const root = await renderApp();
+    expect(modelInfo()).toHaveTextContent('—');
+    expect(screen.getByText('ライセンス: AGPL-3.0')).toBeOnTheScreen();
+    expect(screen.getByText(SOURCE_URL)).toBeOnTheScreen();
 
-    expect(byTestId(root, 'model-error')).toHaveLength(1);
-    expect(hasText(root, errorText('MODEL_INVALID'))).toBe(true);
-    expect(byTestId(root, 'model-info')).toHaveLength(0);
+    await fireEvent.changeText(screen.getByTestId('input-bucket'), 'typed-bucket');
+    expect(screen.getByTestId('input-bucket').props.value).toBe('typed-bucket');
+    expect(isDisabled('save-button')).toBe(false);
+    await press('save-button');
+    await waitFor(() => expect(native.saveSettings).toHaveBeenCalledTimes(1));
+    expect(modelInfo()).toHaveTextContent('—');
   });
 
-  it('IT-UI-004 code のない例外では E_UNEXPECTED が表示される', async () => {
-    getModelInfo.mockRejectedValue(new Error('x'));
+  it.each([
+    ['(a) MODEL_INVALID', { code: 'MODEL_INVALID' }],
+    ['(b) code のない例外', new Error('x')],
+  ])('IT-MI-003 取得に失敗すると「—」のままで、エラー表示も他機能の阻害もない %s', async (_name, error) => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    native.getModelInfo.mockRejectedValue(error);
+    native.getSettings.mockResolvedValue(COMPLETE_SETTINGS);
+    await openSettings();
+    await waitFor(() => expect(native.getModelInfo).toHaveBeenCalledTimes(1));
+    await settled();
 
-    const root = await renderApp();
+    expect(modelInfo()).toHaveTextContent('—');
+    expect(screen.queryByTestId('toast')).toBeNull();
+    expect(screen.queryByText(MSG.MSG_012)).toBeNull();
+    expect(screen.queryByText(MSG.MSG_099)).toBeNull();
 
-    expect(byTestId(root, 'model-error')).toHaveLength(1);
-    expect(hasText(root, errorText('E_UNEXPECTED'))).toBe(true);
+    // Connection test (saved settings) and save keep working.
+    await waitFor(() => expect(isDisabled('test-button')).toBe(false));
+    await press('test-button');
+    expect(await screen.findByText(MSG.MSG_032)).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByTestId('input-bucket'), 'other');
+    await waitFor(() => expect(isDisabled('save-button')).toBe(false));
+    await press('save-button');
+    expect(await screen.findByText(MSG.MSG_030)).toBeOnTheScreen();
+    expect(modelInfo()).toHaveTextContent('—');
+    expect(consoleError).not.toHaveBeenCalled();
   });
 
-  describe('IT-UI-005 取得完了前にアンマウントしても状態更新が起きない', () => {
-    it('IT-UI-005 resolve', async () => {
-      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
-      const d = deferred<typeof OK>();
-      getModelInfo.mockReturnValue(d.promise);
+  it('IT-MI-004 取得は設定画面の表示時に 1 回だけで、再描画・タブ切替・保存で再取得しない', async () => {
+    const { rerender } = await openSettings();
+    expect(await screen.findByText('yolo26n-coco@1（80 クラス）')).toBeOnTheScreen();
 
-      const root = await renderApp();
-      await unmountApp(root);
-      await flush(() => d.resolve(OK));
-      await new Promise<void>(r => setImmediate(r));
+    await rerender(<App />);
+    await goToTab('home');
+    await screen.findByTestId('home-screen');
+    await goToTab('settings');
+    await settled();
+    await press('save-button');
+    expect(await screen.findByText(MSG.MSG_030)).toBeOnTheScreen();
 
-      expect(errorSpy).not.toHaveBeenCalled();
+    expect(native.getModelInfo).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('yolo26n-coco@1（80 クラス）')).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['解決', 'resolve'],
+    ['reject', 'reject'],
+  ] as const)('IT-MI-005 取得完了前にアンマウントしても、%s されたときに状態更新が起きない', async (_name, mode) => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const d = deferred<ModelInfo>();
+    native.getModelInfo.mockReturnValue(d.promise);
+    const { unmount } = await openSettings();
+    await waitFor(() => expect(native.getModelInfo).toHaveBeenCalledTimes(1));
+
+    await unmount();
+    await act(async () => {
+      if (mode === 'resolve') {
+        d.resolve(MODEL);
+      } else {
+        d.reject({ code: 'MODEL_INVALID' });
+      }
     });
 
-    it('IT-UI-005 reject', async () => {
-      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
-      const d = deferred<typeof OK>();
-      getModelInfo.mockReturnValue(d.promise);
-
-      const root = await renderApp();
-      await unmountApp(root);
-      await flush(() => d.reject({ code: 'MODEL_INVALID' }));
-      await new Promise<void>(r => setImmediate(r));
-
-      expect(errorSpy).not.toHaveBeenCalled();
-    });
+    expect(consoleError).not.toHaveBeenCalled();
   });
 
-  it('IT-UI-006 表示時に getModelInfo が 1 回だけ呼ばれる', async () => {
-    getModelInfo.mockResolvedValue(OK);
+  it.each([
+    ['(a) version 2・1 クラス', { name: 'm-one', version: '2', numClasses: 1, inputSize: 640 }, 'm-one@2（1 クラス）'],
+    [
+      '(b) 1000 クラス・記号入りの名前',
+      { name: 'yolo-v8.n_x', version: '12', numClasses: 1000, inputSize: 640 },
+      'yolo-v8.n_x@12（1000 クラス）',
+    ],
+  ])('IT-MI-006 表記は「名前@版（N クラス）」で、クラス数は整数 %s', async (_name, info, expected) => {
+    native.getModelInfo.mockResolvedValue(info);
+    await openSettings();
 
-    const root = await renderApp();
-    expect(byTestId(root, 'model-info')).toHaveLength(1);
-    await rerenderApp(root);
-
-    expect(getModelInfo).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(expected)).toBeOnTheScreen();
+    expect(modelInfo()).not.toHaveTextContent(/\d[.,]\d/);
   });
 
-  it('IT-UI-007 版つきのモデル名が 名前@版 形式で、数値が整数表記で表示される', async () => {
-    getModelInfo.mockResolvedValue({
-      name: 'custom-model',
-      version: '2',
-      numClasses: 1,
-      inputSize: 320,
-    });
+  it('IT-MI-007 ソースコードの URL を押すと、そのリンクが開かれる', async () => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    await openSettings();
 
-    const root = await renderApp();
+    const link = screen.getByText(SOURCE_URL);
+    expect(link).toHaveProp('accessibilityRole', 'link');
+    expect(screen.getByRole('link', { name: SOURCE_URL })).toBeOnTheScreen();
+    await fireEvent.press(link);
 
-    expect(texts(root)).toEqual(
-      expect.arrayContaining([
-        'モデル: custom-model@2',
-        'クラス数: 1',
-        '入力サイズ: 320',
-      ]),
-    );
-    expect(texts(root).some(t => t.includes('.0'))).toBe(false);
+    expect(openURL).toHaveBeenCalledTimes(1);
+    expect(openURL).toHaveBeenCalledWith(SOURCE_URL);
   });
 });

@@ -1,0 +1,36 @@
+appId: com.snapsort
+---
+# 設定がない状態のホーム画面から、対象フォルダと検証用の S3 設定を保存し、ホーム画面へ戻る（ST-SET-011 の手順）。
+# 入力: FOLDER_NAME（Pictures 配下のフォルダ名）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID（runner が terraform output から渡す）。
+- runFlow: goto-settings.yaml
+- runFlow:
+    file: pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: ${FOLDER_NAME}
+- runFlow:
+    file: set-field.yaml
+    env:
+      FIELD_ID: input-region
+      VALUE: ${REGION}
+- runFlow:
+    file: set-field.yaml
+    env:
+      FIELD_ID: input-bucket
+      VALUE: ${BUCKET}
+- runFlow:
+    file: set-field.yaml
+    env:
+      FIELD_ID: input-prefix
+      VALUE: ${BASE_PREFIX}
+- runFlow:
+    file: set-field.yaml
+    env:
+      FIELD_ID: input-pool
+      VALUE: ${POOL_ID}
+- runFlow: tap-save.yaml
+- extendedWaitUntil:
+    visible: "設定を保存しました"
+    timeout: 10000
+- runFlow: goto-home.yaml

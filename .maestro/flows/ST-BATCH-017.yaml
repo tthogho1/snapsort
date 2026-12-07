@@ -1,0 +1,76 @@
+appId: com.snapsort
+name: ST-BATCH-017 実行中は設定の保存とフォルダの変更ができず、理由が表示される
+tags:
+  - system
+  - batch
+  - aws
+---
+# 事前準備: scripts/prepare-case.sh ST-BATCH-017（snapsort-test に 60 枚）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。後始末: S3 の削除（scripts/s3-cleanup.sh）。
+- runFlow: ../subflows/setup-batch.yaml
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible:
+      id: progress-panel
+    timeout: 30000
+
+# 手順 2-3: 処理中に設定タブ → 「保存」の上に理由、「保存」「フォルダを選択」が押せない
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: save-blocked
+- assertVisible:
+    id: save-blocked
+    text: "処理中は設定を変更できません"
+- assertVisible:
+    id: save-button
+    enabled: false
+# 手順 4: 押しても反応しない（画面は設定画面のまま、メッセージも増えない）
+- tapOn:
+    id: save-button
+- assertVisible:
+    id: save-blocked
+- assertNotVisible: "設定を保存しました"
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: pick-folder-button
+- assertVisible:
+    id: pick-folder-button
+    enabled: false
+- tapOn:
+    id: pick-folder-button
+# フォルダ選択画面は開かない（アプリの画面が残っている）
+- assertVisible:
+    id: pick-folder-button
+
+# 手順 5: 処理の終了後、案内が消え、押せる状態に戻る（案内が画面内にある位置で待つ）
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: save-blocked
+- extendedWaitUntil:
+    notVisible:
+      id: save-blocked
+    timeout: 600000
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: save-button
+- assertVisible:
+    id: save-button
+    enabled: true
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: pick-folder-button
+- assertVisible:
+    id: pick-folder-button
+    enabled: true
+
+# 処理は設定画面を開いている間も止まらず、最後まで進む
+- runFlow: ../subflows/goto-home.yaml
+- assertVisible: "完了しました。送信 60 件（うち unknown 20 件）、失敗 0 件"
+- takeScreenshot: ST-BATCH-017_END

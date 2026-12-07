@@ -20,40 +20,49 @@ sequenceDiagram
   participant DB as BatchRunDao
   participant W as BatchWorker
 
+  Note over TM,DB: initialize() で observeLatest() の購読を始める
   UI->>TM: startBatch()
-  TM->>Sch: enqueue()
+  TM->>Sch: enqueue()（Mutex で直列化）
   Sch->>WM: getWorkInfosForUniqueWork("snapsort-batch")
   alt 実行中（ENQUEUED / RUNNING）
     WM-->>Sch: 既存の WorkInfo
     Sch-->>TM: 既存の runId
   else 実行中でない
-    Sch->>WM: enqueueUniqueWork(KEEP, OneTimeWorkRequest&lt;BatchWorker&gt;)
     Sch->>DB: insert(run_id, state=QUEUED)
+    DB-->>TM: observeLatest() が新しい行を通知
+    TM-->>UI: onBatchProgress(QUEUED)
+    Sch->>WM: enqueueUniqueWork(KEEP, OneTimeWorkRequest&lt;BatchWorker&gt;)
     Sch-->>TM: 新しい runId
   end
   TM-->>UI: resolve(runId)
-  TM->>WM: getWorkInfoByIdFlow(runId) を購読
   WM->>W: doWork()
+  W->>DB: insertIfAbsent → markRunning
   loop 1 枚処理するごと
-    W->>DB: カウンタ更新
-    W->>WM: setProgress(BatchStatus)
-    WM-->>TM: WorkInfo(progress)
+    W->>DB: updateCounts
+    DB-->>TM: observeLatest()
     TM-->>UI: onBatchProgress(BatchStatus)
+    W->>WM: setProgress / 通知の更新
   end
-  W->>DB: state = SUCCEEDED / FAILED / CANCELLED, finished_at
-  WM-->>TM: WorkInfo(終了状態)
-  TM->>DB: findById(runId)
+  W->>DB: finish(SUCCEEDED / FAILED / CANCELLED, finished_at)
+  DB-->>TM: observeLatest()
   TM-->>UI: onBatchProgress（最終状態）
 ```
 
-- `SnapSortModule` は、モジュールの初期化時（`initialize()`）に `snapsort-batch` の WorkInfo フローの購読を始める。JS 側が後から画面を開いても、`getBatchStatus()` で現在の状態を取得できる。
+- JS への進捗イベントは、実行記録の最新行（`BatchRunDao.observeLatest()`、Room の監視クエリ）から送る。`batch_run` への書き込み（作成・開始・件数・終了・起動時の後始末）はすべてイベントになる。
+  - 中断では、WorkManager の状態が先に CANCELLED になり、実行記録の終了はその後（処理中の 1 枚が終わってから）に書かれる。WorkInfo の変化を元にすると最終状態が届かないため、実行記録を元にする。
+  - `distinctUntilChanged` で同じ内容の再通知を省き、`conflate` で JS 側が遅いときは最新の状態だけを送る。1 件の送信に失敗しても、購読は続ける。
+  - WorkManager の `setProgress` と通知は、フォアグラウンドサービスの表示のためだけに使う。
+- 実行記録（QUEUED）は enqueue の前に作る。`getBatchStatus()` に、開始直後から現れるようにするため。ワーカーは記録がなければ作る（`insertIfAbsent`）。
+- QUEUED のまま中断した実行は、ワーカーが動かないため、`BatchScheduler.cancel()` で CANCELLED にする。
+- アプリの起動時に `BatchScheduler.reconcile()` を呼ぶ。WorkManager 側では終わっている（または存在しない）のに QUEUED / RUNNING のまま残った実行記録を、CANCELLED（WorkManager で取り消し済み）か FAILED（`E_UNEXPECTED`）で閉じる。あわせて、実行記録を新しい 50 件だけ残す。
+- JS 側が後から画面を開いても、`getBatchStatus()` で現在の状態を取得できる。`useBatch` は購読してから `getBatchStatus()` を呼び、イベントを先に受けていればそちらを優先する。
 
 ### 1-2. BatchWorker.doWork（アクティビティ図）
 
 ```mermaid
 flowchart TD
   S([doWork]) --> FG[setForeground: 通知「写真を分類しています」]
-  FG --> R[batch_run.state = RUNNING]
+  FG --> R["batch_run: insertIfAbsent → markRunning<br/>（RUNNING。finished_at・error_code を消す）"]
   R --> Cfg{設定がそろっている?}
   Cfg -->|いいえ| F1[FAILED: SETTINGS_INCOMPLETE]
   Cfg -->|はい| Perm{"対象フォルダの永続権限あり?"}
@@ -62,12 +71,14 @@ flowchart TD
   Model -->|失敗| F3[FAILED: MODEL_INVALID]
   Model -->|成功| Scan[FolderScanner.scan: 直下の対象 MIME を列挙]
   Scan --> Filter["PhotoRecordDao で status=UPLOADED を除外<br/>（記録なし・PENDING・FAILED が対象）"]
-  Filter --> Tot[total を確定し、batch_run と進捗に反映]
+  Filter --> Tot["total を確定し、件数を 0 から数える<br/>（再開した実行も同じ）。batch_run と進捗に反映"]
   Tot --> Loop{次の写真あり?}
   Loop -->|なし| OK[SUCCEEDED]
   Loop -->|あり| Stop{isStopped?}
-  Stop -->|はい| C[CANCELLED]
-  Stop -->|いいえ| P[PhotoProcessor.process]
+  Stop -->|はい| Who{システムによる停止?}
+  Who -->|"いいえ（利用者の中断）"| C[CANCELLED]
+  Who -->|はい| Keep["RUNNING のまま残す<br/>（WorkManager が同じ ID で再実行）"]
+  Stop -->|いいえ| P["PhotoProcessor.process<br/>（NonCancellable で最後まで）"]
   P --> Cnt["結果に応じて uploaded / failed / unknown を加算<br/>setProgress"]
   Cnt --> Loop
   F1 --> End
@@ -75,10 +86,15 @@ flowchart TD
   F3 --> End
   OK --> End
   C --> End([classifier.close, batch_run を確定, Result.success])
+  Keep --> End2([classifier.close, batch_run は確定しない])
 ```
 
 - WorkManager の戻り値は、処理全体の失敗でも `Result.success()` とする。WorkManager の自動再実行はさせない。状態は `batch_run.state` で表す。
-- `isStopped` は写真 1 枚の処理の前にだけ見る。処理中の 1 枚は最後まで終えてから止める。
+- `isStopped` は写真 1 枚の処理の前にだけ見る。処理中の 1 枚は `NonCancellable` で最後まで終えてから止める。件数の保存と実行記録の確定も `NonCancellable` で行う。
+- **停止の理由**: `stopReason` が `STOP_REASON_CANCELLED_BY_APP`（`cancelBatch` による取り消し）なら利用者の中断として CANCELLED にする。それ以外（実行時間の上限、制約の変化、OS の都合）はシステムによる停止とみなし、実行記録を RUNNING のまま残す。WorkManager が同じ ID で再実行し、`markRunning` で開き直して、その回の件数を 0 から数え直す（送信済みの写真は対象から外れる）。
+- 取り消しが最後の 1 枚の後に届いた場合（未処理が残っていない場合）は SUCCEEDED とする。
+- Android 12 以上でバックグラウンドからフォアグラウンドサービスを開始できない場合（`setForeground` の `IllegalStateException`）は、通知なしで処理を続ける。
+- 実装上、処理の本体は `BatchRunner`（WorkManager に依存しない。`FolderGateway`・`RunHost` を受け取る）に置き、`BatchWorker` は WorkManager との橋渡しだけを行う。
 
 ### 1-3. PhotoProcessor.process（写真 1 枚分）
 
@@ -97,6 +113,10 @@ sequenceDiagram
   Dao-->>P: record
   alt record.label と s3Key が記録済み（前回は送信だけ失敗した）
     P->>P: 分類を省略し、記録済みのラベル・キーを再利用
+    opt 記録済みのキーが現在の基本フォルダの下にない（基本フォルダを変更した）
+      P->>K: build(basePrefix, label, capturedAt, originalName)
+      P->>Dao: saveClassification(新しいキー)
+    end
   else 未分類
     P->>L: load(documentUri)（縮小デコード + EXIF 回転）
     alt 読み込み失敗
@@ -110,12 +130,12 @@ sequenceDiagram
     P->>P: bitmap.recycle()
     P->>K: build(basePrefix, label, capturedAt, originalName)
     K-->>P: s3Key
-    P->>Dao: saveClassification(label, confidence, modelName, s3Key)
+    P->>Dao: saveClassification(id, label, confidence, capturedAt, modelName, s3Key, now)
   end
   P->>U: upload(documentUri, s3Key, mimeType, size, metadata)
   alt 成功
     U-->>P: UploadResult.Success
-    P->>Dao: markUploaded()
+    P->>Dao: markUploaded(id, attempts, now)
     P-->>W: Outcome.Uploaded(isUnknown)
   else 失敗（再試行後）
     U-->>P: UploadResult.Failure(code)
@@ -123,6 +143,11 @@ sequenceDiagram
     P-->>W: Outcome.Failed
   end
 ```
+
+- `confidence` には、ラベルが決まったときはその信頼度、`unknown` のときは全検出の最大スコア（検出がなければ 0）を入れる。`captured_at` も分類時に保存する。送信だけ失敗した写真を再送するとき、メタデータ（5-2 FILE-03）を初回と同じにするため。
+- 再送では、記録済みのキーを使う（返信が失われた送信の再試行で、同じオブジェクトを上書きし重複させないため）。ただし、キーが現在の基本フォルダの下にない場合は、記録済みのラベル・撮影日時で現在の基本フォルダのキーを作り直して保存する。基本フォルダの誤りで失敗した写真を、設定を直したあとに送れるようにするため。
+- `markUploaded` の `attempts` は、成功した試行を含む今回の試行回数。`attempt_count` は送信の通算試行回数なので、これを加算する。
+- 想定外の例外（`AppException` 以外）は、その写真を `E_UNEXPECTED` で `FAILED` にして、処理全体は続ける。`CancellationException` は握りつぶさない。
 
 ### 1-4. S3Uploader.upload（再試行のアクティビティ図）
 
@@ -151,6 +176,10 @@ flowchart TD
 ```
 
 - 最大試行回数は 4 回（初回 + 再試行 3 回）。ストリームは再送できないため、試行のたびに開き直す。
+- 期限切れとして扱う S3 のエラーコード: `ExpiredToken`・`InvalidAccessKeyId`・`TokenRefreshRequired`・`RequestExpired`・`InvalidToken`。同じ試行の中で期限切れが 2 回続いたら `CREDENTIALS_ERROR` で終える。
+- リージョン違いとして扱うもの: 301 と `AuthorizationHeaderMalformed`（400）。いずれも `UPLOAD_BUCKET_ERROR`。
+- Cognito の一時的なエラーで再試行を使い切った場合は、原因が分かるように `CREDENTIALS_ERROR` にする。
+- 判定は 2 段に分ける。`classifyService(code, status)` は SDK に依存しない純粋な関数、`classify(throwable)` は SDK の例外型からコードと HTTP ステータスを読み出して前者に渡す。
 
 ### 1-5. Cognito 一時認証情報の取得（CognitoCredentialsProvider.resolve）
 
@@ -183,6 +212,8 @@ sequenceDiagram
 ```
 
 - `testConnection()` は、上記の流れでキャッシュを使わずに実行し、成否だけを返す。
+- キャッシュは、取得時のリージョンと ID プール ID が現在の設定と一致するときだけ使う（設定を変えた直後に古い認証情報を使わないため）。有効期限のない認証情報はキャッシュしない。
+- Cognito の呼び出しは署名なしで行う（ゲストアクセスの `GetId`・`GetCredentialsForIdentity` は認証情報を必要としない）。
 
 ### 1-6. カメラ撮影（SCR-02 → `takePhoto`）
 
@@ -231,6 +262,9 @@ sequenceDiagram
   alt キャンセル
     TM-->>UI: resolve(null)
   else 選択
+    alt 一括処理の実行中
+      TM-->>UI: reject(E_BATCH_RUNNING)
+    end
     TM->>TM: takePersistableUriPermission(READ | WRITE)
     TM->>TM: 以前の treeUri の権限を releasePersistableUriPermission
     TM->>St: target_folder_uri / name を保存
@@ -241,7 +275,7 @@ sequenceDiagram
   alt 一括処理の実行中
     TM-->>UI: reject(E_BATCH_RUNNING)
   end
-  TM->>V: validate(input)
+  TM->>V: validate(input, hasFolder)
   alt エラーあり
     TM-->>UI: resolve({ ok:false, errors })
   else OK
@@ -253,6 +287,15 @@ sequenceDiagram
   TM->>TM: 保存済みの設定で CognitoCredentialsProvider.resolve（キャッシュを使わない）
   TM-->>UI: resolve({ ok, errorCode })
 ```
+
+- フォルダの選び直しは、一括処理の実行中は `E_BATCH_RUNNING` で拒否する。以前のフォルダの権限を解放すると、実行中の処理が残りの写真を読めなくなるため。画面側でも、実行中は「フォルダを選択」と保存ボタンを押せなくする。
+- `hasFolder` は、保存済みの対象フォルダに永続権限が残っているかを `saveSettings` が調べて渡す。
+- 入力チェック（`SettingsValidator`）の補足:
+  - 前後の空白は、すべてのテキスト項目で除去してから検査・保存する（貼り付けた値の空白で保存できない事態を防ぐ）。
+  - 1 項目につきエラーは 1 件（最初に当てはまったもの）だけ返す。
+  - ID プールのリージョン不一致（`V_POOL_REGION_MISMATCH`）は、リージョンと ID プール ID がどちらも形式として正しいときだけ判定する。
+  - ベースフォルダの `..` は、`/` で区切った区間が `..` のときだけ不可とする（`a..b` は可、`a/../b` は不可）。
+- 接続テストは保存済みの設定で行う。画面は、未保存の変更がある間は接続テストを押せなくする。
 
 ---
 
@@ -266,17 +309,20 @@ snapsort/
 │   ├── App.tsx                            # NavigationContainer + RootTabs
 │   ├── navigation/RootTabs.tsx            # 下部タブ（ホーム / カメラ / 設定）
 │   ├── screens/HomeScreen.tsx / CameraScreen.tsx / SettingsScreen.tsx
-│   ├── hooks/useSettings.ts / useBatch.ts / useCameraPermission.ts
+│   ├── hooks/useSettings.ts / useBatch.ts / useToast.ts / useCameraPermission.ts
 │   ├── components/SetupBanner.tsx / ProgressPanel.tsx / LastRunSummary.tsx
-│   │             / FieldInput.tsx / ThresholdSlider.tsx / Toast.tsx
+│   │             / FieldInput.tsx / ThresholdSlider.tsx / Toast.tsx / Button.tsx / theme.ts
 │   ├── specs/NativeSnapSort.ts            # TurboModule の Codegen 仕様（正本）
 │   ├── specs/SnapCameraViewNativeComponent.ts  # Fabric の Codegen 仕様（正本）
 │   ├── native/snapSort.ts                 # TurboModule の薄いラッパー（イベント購読を含む）
 │   ├── types.ts                           # Settings / BatchStatus など
 │   ├── messages.ts                        # メッセージ一覧（5-3）の正本
-│   └── **/__tests__/*.test.ts(x)          # jest
+│   ├── constants.ts                       # しきい値の範囲・ソースコードの URL・ライセンス名
+│   └── test/mockSnapSort.ts               # jest 用の TurboModule の代役
+├── __tests__/*.test.ts(x)                 # jest
 ├── android/app/
-│   ├── build.gradle.kts
+│   ├── build.gradle                       # リリース署名は SNAPSORT_UPLOAD_*（手元の設定）から読む
+│   ├── schemas/                           # Room のスキーマ（exportSchema）
 │   └── src/
 │       ├── main/
 │       │   ├── AndroidManifest.xml
@@ -284,13 +330,17 @@ snapsort/
 │       │   └── java/com/snapsort/
 │       │       ├── MainApplication.kt / MainActivity.kt
 │       │       ├── bridge/      SnapSortPackage, SnapSortModule, SnapCameraViewManager, SnapCameraView, Mappers
-│       │       ├── batch/       BatchScheduler, BatchWorker, BatchNotifications, BatchStatusMapper
-│       │       ├── pipeline/    PhotoProcessor, FolderScanner, SafFolderAccess, ImageLoader, ScannedFile, Outcome
-│       │       ├── inference/   ModelConfig, ModelLoader, YoloClassifier, Letterbox, YoloOutputParser, LabelDecider
-│       │       ├── upload/      S3Uploader, S3ClientFactory, CognitoCredentialsProvider, S3KeyBuilder,
-│       │       │                RetryPolicy, UploadErrorMapper, NetworkChecker
+│       │       ├── batch/       BatchScheduler, BatchWorker, BatchRunner（FolderGateway, RunHost）,
+│       │       │                BatchNotifications, BatchStatus, BatchStatusMapper
+│       │       ├── pipeline/    PhotoProcessor（PhotoSource, RunContext）, FolderScanner, SafFolderAccess,
+│       │       │                SafPhotoSource, ImageLoader, ScannedFile, Outcome
+│       │       ├── inference/   PhotoClassifier, ModelConfig, ModelLoader, YoloClassifier, Letterbox,
+│       │       │                YoloOutputParser, LabelDecider
+│       │       ├── upload/      S3Uploader, CognitoCredentialsProvider（CognitoApi, CredentialSource）,
+│       │       │                SdkClients（SdkCognitoApi, S3ClientFactory, ObjectPutter, SdkObjectPutter）,
+│       │       │                S3KeyBuilder, ObjectMetadata, RetryPolicy, UploadErrorMapper, NetworkChecker
 │       │       ├── data/        AppDatabase, PhotoRecordEntity, PhotoRecordDao, BatchRunEntity, BatchRunDao,
-│       │       │                SettingsRepository, Settings
+│       │       │                Statuses（PhotoStatus, RunState）, SettingsRepository, Settings
 │       │       ├── settings/    SettingsValidator
 │       │       └── common/      ErrorCode, AppException, AppLogger, Clock, IdGenerator, ServiceLocator
 │       │                        （ErrorCode の JS へ渡す文字列は enum 名そのもの: `ErrorCode.code == name`）
@@ -299,7 +349,8 @@ snapsort/
 ├── .maestro/                              # Maestro フロー
 ├── tools/export_model.py / pyproject.toml # Ultralytics でのモデル書き出し（uv・Python 3.12。開発時のみ使う）
 │                                          # 書き出し後、model.json と実物の形状の一致を検査する
-├── jest.config.js / jest.setup.js         # jest（safe-area-context のモック等の共通設定）
+├── jest.config.js / jest.setup.js         # jest（React Navigation の ESM を変換。safe-area-context のモック等）
+├── infra/terraform/                       # AWS 側の構成（S3・Cognito ID プール・ゲストロール・費用アラート）
 └── .github/workflows/android.yml
 ```
 
@@ -317,6 +368,7 @@ snapsort/
 
 - DI フレームワークは使わない。`ServiceLocator`（`Application` のスコープで遅延生成するシングルトン）で依存を組み立てる。
 - `Clock`・`IdGenerator` はテストで差し替えられるようにインターフェースにする。
+- テストで WorkManager・SAF・AWS SDK・モデルを外せるように、境界をインターフェースにする: `BatchRunner` は `FolderGateway`・`RunHost`・`() -> PhotoClassifier` を、`PhotoProcessor` は `PhotoSource` を、`S3Uploader` は `CredentialSource`・`ObjectPutter`・`NetworkChecker` を、`CognitoCredentialsProvider` は `CognitoApi` を受け取る。
 
 ### 2-2. クラス図（ネイティブ層）
 
@@ -332,7 +384,7 @@ classDiagram
     +startBatch(promise)
     +cancelBatch(promise)
     +getBatchStatus(promise)
-    -emitBatchProgress(status)
+    +initialize() 進捗イベントの購読（observeLatest）
   }
   class SnapCameraView {
     <<Fabric View>>
@@ -344,14 +396,35 @@ classDiagram
   class BatchScheduler {
     +enqueue() String
     +cancel()
-    +observe() Flow~WorkInfo?~
+    +isActive() Boolean
+    +reconcile()
   }
   class BatchWorker {
     <<CoroutineWorker>>
     +doWork() Result
   }
+  class BatchRunner {
+    +run(runId, host: RunHost) BatchStatus
+  }
+  class RunHost {
+    <<interface>>
+    +isStopped: Boolean
+    +stoppedBySystem: Boolean
+    +publish(status)
+  }
+  class FolderGateway {
+    <<interface>>
+    +hasPermission(treeUri) Boolean
+    +scan(treeUri) List~ScannedFile~
+  }
+  class PhotoClassifier {
+    <<interface>>
+    +modelName: String
+    +classify(bitmap, threshold) Classification
+    +close()
+  }
   class PhotoProcessor {
-    +process(file, runId, ctx) Outcome
+    +process(file, ctx: RunContext) Outcome
   }
   class FolderScanner {
     +scan(treeUri) List~ScannedFile~
@@ -389,6 +462,8 @@ classDiagram
   }
   class CognitoCredentialsProvider {
     +resolve() Credentials
+    +current() Credentials
+    +fresh() Credentials
     +invalidate()
   }
   class S3KeyBuilder {
@@ -400,13 +475,18 @@ classDiagram
   }
   class UploadErrorMapper {
     +classify(throwable) UploadErrorKind
+    +classifyService(code, status) UploadErrorKind
   }
   class SettingsValidator {
-    +validate(input) List~FieldError~
+    +validate(input, hasFolder) ValidationResult
   }
   class SettingsRepository {
     +settings: Flow~Settings~
-    +save(settings)
+    +current() Settings
+    +saveS3(s3Settings)
+    +saveTargetFolder(uri, name)
+    +saveCognitoIdentityId(id)
+    +clearCognitoIdentityId()
   }
   class PhotoRecordDao
   class BatchRunDao
@@ -419,10 +499,15 @@ classDiagram
   SnapCameraView --> SafFolderAccess
   SnapCameraView --> SettingsRepository
   BatchScheduler --> BatchRunDao
-  BatchWorker --> FolderScanner
-  BatchWorker --> PhotoProcessor
-  BatchWorker --> ModelLoader
-  BatchWorker --> BatchRunDao
+  BatchWorker --> BatchRunner
+  BatchWorker ..|> RunHost : 実装
+  BatchRunner --> FolderGateway
+  BatchRunner --> PhotoProcessor
+  BatchRunner --> PhotoClassifier : 実行ごとに 1 回生成
+  BatchRunner --> BatchRunDao
+  BatchRunner --> PhotoRecordDao
+  YoloClassifier ..|> PhotoClassifier
+  YoloClassifier --> ModelLoader
   FolderScanner --> SafFolderAccess
   PhotoProcessor --> ImageLoader
   PhotoProcessor --> YoloClassifier
@@ -455,9 +540,16 @@ classDiagram
   }
   class useBatch {
     +status: BatchStatus|null
+    +loaded: boolean
     +isRunning: boolean
     +start() Promise~void~
     +cancel() Promise~void~
+  }
+  class useToast {
+    +toast: ToastMessage|null
+    +notify(text, kind)
+    +showError(e)
+    +hide()
   }
   class useCameraPermission {
     +state: 'granted'|'denied'|'blocked'|'unknown'
@@ -471,6 +563,8 @@ classDiagram
   RootTabs --> CameraScreen
   RootTabs --> SettingsScreen
   HomeScreen --> useBatch
+  HomeScreen --> useToast
+  SettingsScreen --> useToast
   HomeScreen --> useSettings
   CameraScreen --> useCameraPermission
   CameraScreen --> useSettings
@@ -483,22 +577,29 @@ classDiagram
 
 | クラス / 関数 | パス | 責務 | 主な依存 |
 | --- | --- | --- | --- |
-| SnapSortModule | bridge/ | TurboModule の実装。`Dispatchers.IO` で処理し、Promise で返す。進捗フローを購読してイベントを出す | BatchScheduler, SettingsRepository, SettingsValidator, CognitoCredentialsProvider, BatchRunDao |
+| SnapSortModule | bridge/ | TurboModule の実装。`Dispatchers.IO` で処理し、Promise で返す。`BatchRunDao.observeLatest()` を購読して進捗イベントを出す（1-1） | BatchScheduler, SettingsRepository, SettingsValidator, CognitoCredentialsProvider, BatchRunDao, Mappers |
+| Mappers | bridge/ | ネイティブの型と JS の型（6-1）の相互変換。日時は端末のオフセット付き ISO 8601、しきい値は小数 2 桁に丸める | — |
 | SnapCameraView / Manager | bridge/ | CameraX の Preview と ImageCapture をバインドし、撮影して SAF に保存する | SafFolderAccess, SettingsRepository |
-| BatchScheduler | batch/ | 一意の作業を登録・取り消す。実行記録（QUEUED）を作り、WorkInfo を監視する | WorkManager, BatchRunDao |
-| BatchWorker | batch/ | 一括処理の本体（1-2）。フォアグラウンド化し、進捗を出し、実行記録を確定する | FolderScanner, ModelLoader, PhotoProcessor, BatchRunDao |
+| BatchScheduler | batch/ | 一意の作業を登録・取り消す（Mutex で直列化）。enqueue の前に実行記録（QUEUED）を作る。QUEUED のままの取り消しを確定し、起動時に残った実行記録を閉じる（`reconcile`） | WorkManager, BatchRunDao |
+| BatchWorker | batch/ | WorkManager の入口。フォアグラウンド化と通知を行い、`RunHost`（停止の有無・停止の理由・進捗の表示）として `BatchRunner` に渡す | BatchRunner, BatchNotifications |
+| BatchRunner | batch/ | 一括処理の本体（1-2）。WorkManager に依存しない。設定・権限・モデルの確認、スキャン、写真ごとの処理、件数の保存、実行記録の確定 | FolderGateway, PhotoProcessor, PhotoClassifier, BatchRunDao, PhotoRecordDao, SettingsRepository |
+| BatchStatus / BatchStatusMapper | batch/ | 実行の状態（JS へ渡す形の元）と、実行記録・WorkManager の進捗データとの変換 | — |
 | BatchNotifications | batch/ | 通知チャンネル `batch` の作成と、進捗通知の組み立て | — |
 | PhotoProcessor | pipeline/ | 写真 1 枚の処理（1-3） | ImageLoader, YoloClassifier, S3KeyBuilder, S3Uploader, PhotoRecordDao |
 | FolderScanner | pipeline/ | 直下ファイルを列挙して対象 MIME で絞り込み、`display_name` 順に並べる | SafFolderAccess |
 | SafFolderAccess | pipeline/ | SAF 操作（権限確認、ファイル作成、ストリーム、削除）をまとめる | ContentResolver |
+| SafPhotoSource | pipeline/ | `PhotoSource`（PhotoProcessor 用）と `FolderGateway`（BatchRunner 用）の SAF 実装 | SafFolderAccess, FolderScanner, ImageLoader |
 | ImageLoader | pipeline/ | 縮小デコード、EXIF 回転、撮影日時の取得 | BitmapFactory / ImageDecoder, ExifInterface |
 | ModelConfig | inference/ | `model.json` のデータクラスと JSON の解析（純粋な Kotlin） | kotlinx.serialization |
 | ModelLoader | inference/ | assets からモデル・ラベル・設定を読み、テンソル形状を検証する。Interpreter の生成は差し替え可能な関数（`interpreterFactory`、既定は本物の Interpreter）を通す（JVM の単体テストでは LiteRT のネイティブを読めないため）。生成に失敗したらファイル名付きで `MODEL_INVALID` | Interpreter, ModelConfig |
-| YoloClassifier | inference/ | 前処理→推論→出力解析→ラベル決定。バッファを再利用する | Letterbox, YoloOutputParser, LabelDecider |
+| PhotoClassifier | inference/ | 分類器のインターフェース（`modelName`・`classify`・`close`）。テストで差し替えるため | — |
+| YoloClassifier | inference/ | `PhotoClassifier` の実装。前処理→推論→出力解析→ラベル決定。バッファを再利用する | Letterbox, YoloOutputParser, LabelDecider |
 | Letterbox | inference/ | 640×640 のレターボックス（埋める値は 114/255）。NCHW / NHWC で float32 に書き込む | Bitmap |
 | YoloOutputParser | inference/ | 出力テンソルを `RawDetection(classId, score)` の列に変換する（純粋な Kotlin） | — |
 | LabelDecider | inference/ | しきい値以上で最大スコアの 1 件を選び、なければ `unknown` にする（純粋な Kotlin） | — |
-| S3Uploader | upload/ | 再試行付きの PutObject（1-4） | S3ClientFactory, CognitoCredentialsProvider, RetryPolicy, UploadErrorMapper, NetworkChecker |
+| S3Uploader | upload/ | 再試行付きの PutObject（1-4） | ObjectPutter, CredentialSource, RetryPolicy, UploadErrorMapper, NetworkChecker |
+| SdkCognitoApi / SdkObjectPutter | upload/ | AWS SDK の呼び出しを閉じ込めた `CognitoApi`・`ObjectPutter` の実装。Cognito は署名なし、タイムアウトは接続 10 秒・全体 60 秒 | AWS SDK for Kotlin |
+| ObjectMetadata | upload/ | ユーザー定義メタデータ（basic-design FILE-03）の組み立て（純粋な Kotlin） | — |
 | S3ClientFactory | upload/ | 設定（リージョン）ごとに S3Client を作ってキャッシュする。SDK の再試行は無効（`maxAttempts=1`） | AWS SDK for Kotlin |
 | CognitoCredentialsProvider | upload/ | 一時認証情報の取得とキャッシュ（1-5）。smithy の `CredentialsProvider` を実装する | CognitoIdentityClient, SettingsRepository |
 | S3KeyBuilder | upload/ | S3 キーの生成と文字の置き換え（4-3。純粋な Kotlin） | Clock, IdGenerator |
@@ -506,9 +607,11 @@ classDiagram
 | SettingsValidator | settings/ | 設定画面の入力チェック（5-1-2。純粋な Kotlin） | — |
 | SettingsRepository | data/ | DataStore の読み書き | DataStore |
 | AppDatabase / DAO | data/ | Room（4-1） | Room |
-| AppLogger | common/ | タグ・runId・recordId を付けて Logcat へ出力する（3-3） | android.util.Log |
+| AppLogger | common/ | タグ・runId・recordId を付けて Logcat へ出力する（3-3）。ID プール ID は末尾 4 文字だけを出す（`maskPoolId`） | android.util.Log |
+| ServiceLocator | common/ | 依存の組み立て（遅延生成のシングルトン） | — |
 | useBatch | src/hooks/ | `getBatchStatus` の初期取得、`onBatchProgress` の購読、開始と中断 | snapSort |
 | useSettings | src/hooks/ | 設定の取得・保存・フォルダ選択・接続テスト。設定がそろっているかを判定する | snapSort |
+| useToast | src/hooks/ | 画面ごとのトーストの状態。通知と、ネイティブのエラーコードを文言にして出す `showError` | messages.ts |
 | messages.ts | src/ | エラーコード → 表示文言の対応（5-3） | — |
 
 ### 2-5. 主要な関数の仕様
@@ -645,6 +748,7 @@ CREATE TABLE photo_record (
   status        TEXT    NOT NULL CHECK (status IN ('PENDING','UPLOADED','FAILED')),
   label         TEXT,
   confidence    REAL    CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 1)),
+  captured_at   INTEGER,
   model_name    TEXT,
   s3_key        TEXT,
   error_code    TEXT,
@@ -662,6 +766,8 @@ CREATE INDEX idx_photo_record_run ON photo_record(last_run_id);
 - Room では、`@Entity(indices=…)` と `@ForeignKey(onDelete = SET_NULL)` で表現する。CHECK 制約は Room の注釈では書けない。そのため、enum の TypeConverter（`PhotoStatus` / `RunState`）で値を守り、上の SQL はスキーマの説明として扱う。
 - 日時はすべて UTC のエポックミリ秒（`Clock.nowMillis()`）とする。
 - `error_message` は 500 文字で切り詰める。
+- `captured_at` は分類時に確定した撮影日時（再送のメタデータを初回と同じにするため）。未配布のため、追加してもスキーマバージョンは 1 のままとした。
+- スキーマは `exportSchema` で `android/app/schemas/` に書き出し、リポジトリで管理する（マイグレーションを書くときの比較元）。
 
 **主な DAO の操作**
 
@@ -670,10 +776,17 @@ CREATE INDEX idx_photo_record_run ON photo_record(last_run_id);
 | PhotoRecordDao | `findUploadedDocIds(folderUri): List<String>` | `SELECT document_id … WHERE folder_uri=? AND status='UPLOADED'`（一覧から除外する対象） |
 | PhotoRecordDao | `findByDoc(folderUri, documentId)` | 一意インデックスで 1 件取得する |
 | PhotoRecordDao | `upsertPending(...)` | なければ INSERT（PENDING）。あれば `last_run_id`・`updated_at` を更新し、状態が FAILED なら PENDING に戻す（トランザクション内で行う） |
-| PhotoRecordDao | `saveClassification(id, label, conf, model, key)` | 分類結果とキーを保存する |
-| PhotoRecordDao | `markUploaded(id)` / `markFailed(id, code, msg, attemptsDelta)` | 状態を更新する |
-| BatchRunDao | `insert`, `updateCounts(runId, total, uploaded, failed, unknown)`, `finish(runId, state, code, at)` | 実行記録 |
+| PhotoRecordDao | `findById(id)` | 1 件取得する |
+| PhotoRecordDao | `saveClassification(id, label, confidence, capturedAt, modelName, s3Key, now)` | 分類結果・撮影日時・キーを保存する |
+| PhotoRecordDao | `markUploaded(id, attempts, now)` | UPLOADED にし、エラーを消し、`attempt_count` に今回の試行回数（成功した試行を含む）を加える |
+| PhotoRecordDao | `markFailed(id, code, message, attempts, now)` | FAILED にし、エラー（500 文字まで）を記録し、`attempt_count` に加える |
+| BatchRunDao | `insert` / `insertIfAbsent`（IGNORE） | 実行記録を作る。ワーカーは、スケジューラが作っていなければ作る |
+| BatchRunDao | `findById(runId)` / `findActive()` | 1 件取得 / QUEUED・RUNNING のものを取得（起動時の `reconcile` 用） |
+| BatchRunDao | `markRunning(runId)` | RUNNING にし、`finished_at`・`error_code` を消す（システムが止めた実行の再開にも使う） |
+| BatchRunDao | `updateCounts(runId, total, uploaded, failed, unknown)` | 件数を保存する（写真 1 枚ごと） |
+| BatchRunDao | `finish(runId, state, code, at)` | 実行を確定する。終了状態（SUCCEEDED・FAILED・CANCELLED）以外は受け付けない |
 | BatchRunDao | `latest(): BatchRunEntity?` | `ORDER BY started_at DESC LIMIT 1` |
+| BatchRunDao | `observeLatest(): Flow<BatchRunEntity?>` | 上と同じクエリの監視版。`batch_run` に書き込むたびに流れる（JS への進捗イベントの元。1-1） |
 | BatchRunDao | `pruneKeepingLatest(50)` | アプリの起動時に古い実行記録を消す |
 
 - **保持方針**: `photo_record` は削除しない（数千件規模なら容量の問題はない。1 件あたり約 0.5 KB）。
@@ -850,7 +963,12 @@ export type Settings = {
   awsRegion: string | null; bucket: string | null; basePrefix: string | null;
   identityPoolId: string | null; confidenceThreshold: number;
 };
-export type SettingsInput = Omit<Settings, 'targetFolderUri' | 'targetFolderName'>;
+// Codegen は Omit などのユーティリティ型を受け付けないため、すべて書き下す。
+export type SettingsInput = {
+  awsRegion: string | null; bucket: string | null; basePrefix: string | null;
+  identityPoolId: string | null; confidenceThreshold: number;
+};
+// field は SettingsInput のキー名か targetFolderUri、code は V_* コード
 export type FieldError = { field: string; code: string };
 export type SaveResult = { ok: boolean; errors: FieldError[] };
 export type FolderInfo = { uri: string; name: string };
@@ -901,7 +1019,9 @@ export default codegenNativeComponent<NativeProps>('SnapCameraView');
 - **`unknown`**: `uploaded` の内数。
 - **`startedAt` / `finishedAt`**: 端末のタイムゾーン付きの ISO 8601 で返す。
 - `pickTargetFolder` が保存するのはフォルダだけ。`saveSettings` はフォルダを扱わない。
-- `saveSettings` が返す `FieldError.field` は、`SettingsInput` のキー名と一致させる。
+- `saveSettings` が返す `FieldError.field` は、`SettingsInput` のキー名と一致させる。対象フォルダがない場合だけ `targetFolderUri`（`V_FOLDER_REQUIRED`）を返す。
+- `pickTargetFolder` は、選択を取り消したら `null` を返す。一括処理の実行中は `E_BATCH_RUNNING` で reject する。
+- `getBatchStatus` は、実行記録が 1 件もなければ `null` を返す。
 
 ### 6-2. Amazon Cognito ID プール
 
@@ -970,20 +1090,23 @@ basic-design 2-2 のとおり（下部タブ: `Home` / `Camera` / `Settings`。�
 
 | 画面 | コンポーネント構成 | 状態・ロジック |
 | --- | --- | --- |
-| HomeScreen | `SetupBanner`（MSG-001、設定画面へ移るボタン）／`Text` 対象フォルダ名／`Button` 開始／`ProgressPanel`（ProgressBar、件数、中断ボタン）／`LastRunSummary`（MSG-004〜007・010〜012） | `useSettings().isComplete`、`useBatch()`。開始ボタンは `!isComplete \|\| isRunning` のとき押せない。開始前に `PermissionsAndroid.request(POST_NOTIFICATIONS)` を呼ぶ（API 33 以上。結果に関係なく続ける） |
+| HomeScreen | `SetupBanner`（MSG-001、設定画面へ移るボタン）／`Text` 対象フォルダ名／`Button` 開始／`ProgressPanel`（ProgressBar、件数、中断ボタン）／`LastRunSummary`（MSG-004〜007・010〜012） | `useSettings().isComplete`、`useBatch()`、`useToast()`。開始ボタンは `!isComplete \|\| isRunning` のとき押せない。開始前に `PermissionsAndroid.request(POST_NOTIFICATIONS)` を呼ぶ（API 33 以上。結果に関係なく続ける）。中断ボタンは押したら、その実行の間は押せなくする。開始・中断の失敗はトーストで出す |
 | CameraScreen | `SnapCameraView`（全面）／撮影ボタン／`Toast`（MSG-020〜022）／`SetupBanner`（MSG-002） | `useCameraPermission()`。拒否されたら説明と `Linking.openSettings()` を出す。撮影ボタンは `saving` の間、押せない（`onCaptureResult` を受けたら解除する） |
-| SettingsScreen | フォルダ行（名前 + 「フォルダを選択」）／`FieldInput` × 4（リージョン・バケット・ベースフォルダ・ID プール ID）／`ThresholdSlider`／接続テストボタン／保存ボタン／モデル情報 | 入力はローカルの state で持つ。保存時は `saveSettings` の `errors` を項目の下に表示する（MSG-040〜047）。一括処理中は保存ボタンを押せない（`useBatch().isRunning`） |
+| SettingsScreen | フォルダ行（名前 + 「フォルダを選択」）／`FieldInput` × 4（リージョン・バケット・ベースフォルダ・ID プール ID）／`ThresholdSlider`／接続テストボタン／保存ボタン／モデル情報 | 入力はローカルの state で持つ。保存済みの値で入力欄を埋め直すのは、未保存の変更（`dirty`）がないときだけ（タブを移っても入力は消えない）。項目を編集したら、その項目のエラーを消す。保存時は `saveSettings` の `errors` を項目の下に表示する（MSG-040〜047）。一括処理中は保存ボタンと「フォルダを選択」を押せない（`useBatch().isRunning`）。接続テストは保存済みの設定で行うため、`dirty` の間は押せない。結果は `useToast()` のトーストで出す |
+
+- `Toast` は画面の下部に重ねて表示する（`position: absolute`）。`ScrollView` の外に置く。中に置くと、スクロールした状態では見えないため。3 秒で消える。
 
 ### 7-3. フックの仕様
 
 - **`useBatch()`**
-  - マウント時に `getBatchStatus()` で初期値を取り、`onBatchProgress` を購読する。
+  - マウント時に `onBatchProgress` を購読してから、`getBatchStatus()` で初期値を取る。初期値の取得より先にイベントを受けていたら、イベントの値を優先する（遅い初期取得で新しい状態を上書きしない）。
   - `isRunning = state ∈ {QUEUED, RUNNING}`。
   - `start()` は `startBatch()` を呼ぶ。`cancel()` は `cancelBatch()` を呼ぶ。
 - **`useSettings()`**
   - フォーカスが当たるたびに `getSettings()` を呼ぶ。
   - `isComplete` は、`targetFolderUri`・`awsRegion`・`bucket`・`basePrefix`・`identityPoolId` がすべて null でないこと。
   - 権限の有効性はネイティブ側で判定し、処理全体の失敗（MSG-011）として返す。
+- **`useToast()`**: `toast`・`notify(text, kind)`・`showError(e)`（reject の `code` を 5-3 の文言にする）・`hide()`。トーストの ID は連番で、同じ文言でも表示し直す。
 - **`useCameraPermission()`**: `PermissionsAndroid.check` / `request(CAMERA)`。`never_ask_again` は `blocked` として扱う。
 
 ---
@@ -999,18 +1122,21 @@ basic-design 2-2 のとおり（下部タブ: `Home` / `Camera` / `Settings`。�
 | `SettingsValidator` | 全項目の正常値・異常値・境界値、リージョンの不一致 | junit |
 | `RetryPolicy`, `UploadErrorMapper` | 待ち時間の列、例外ごとの分類（IOException / 5xx / 403 / ExpiredToken / NoSuchBucket） | junit |
 | `S3Uploader`, `CognitoCredentialsProvider` | 再試行の回数、ExpiredToken で 1 回だけ再取得、ID の再取得、キャッシュの期限（SDK クライアントは MockK で置き換える） | junit |
-| `PhotoProcessor`, `BatchWorker` | 対象の絞り込み（UPLOADED を除く）、分類済み FAILED の再送で推論を省くこと、1 枚の失敗で処理全体が続くこと、取り消し、件数の集計 | junit（Robolectric + `TestListenableWorkerBuilder`）、android-instrumented |
+| `PhotoProcessor`, `BatchRunner`, `BatchWorker` | 対象の絞り込み（UPLOADED を除く）、分類済み FAILED の再送で推論を省くこと、1 枚の失敗で処理全体が続くこと、取り消し（最後の 1 枚の後の取り消し、システムによる停止と再開）、件数の集計 | junit（Robolectric。`BatchRunner` は WorkManager なしで試す。`BatchWorker` は `TestListenableWorkerBuilder`）、android-instrumented |
+| `BatchScheduler`, `SnapSortModule` | 二重起動の防止、QUEUED の取り消し、起動時の後始末、実行中の保存・フォルダ変更の拒否、進捗イベント（中断後の最終状態を含む） | junit（Robolectric + work-testing）、android-instrumented |
 | `ImageLoader`, `Letterbox` | 縮小率、EXIF 回転、破損ファイル、PNG / HEIC | junit（Robolectric）、android-instrumented |
 | `YoloClassifier` + 実モデル | テスト画像（バス・人物・何も写っていない画像）で、期待するラベル（`bus`・`person`・`unknown`）になること、1 枚 1 秒以内 | android-instrumented |
-| Room の DAO / マイグレーション | 一意制約、upsert、状態遷移、古い実行記録の削除 | android-instrumented |
+| Room の DAO / マイグレーション | 一意制約、upsert、状態遷移、古い実行記録の削除、`observeLatest` が中断後の最終状態を流すこと | android-instrumented |
 | SAF / 撮影保存 | 連番の付与、撮影失敗時に空ファイルを消すこと | android-instrumented |
-| RN 画面・フック | 設定不足時の案内、ボタンの有効・無効、進捗の表示、エラーコードから文言への変換、入力エラーの表示 | jest（TurboModule はモック） |
+| RN 画面・フック | 設定不足時の案内、ボタンの有効・無効、進捗の表示、エラーコードから文言への変換、入力エラーの表示 | jest（React Native Testing Library 14 + test-renderer。TurboModule は `src/test/mockSnapSort.ts` でモックし、進捗イベントは `DeviceEventEmitter` で送る） |
+| AWS 構成（Terraform） | 入力チェック（リージョン・バケット名・ベースフォルダ）、ゲストの権限が `s3:PutObject` を `{bucket}/{base_prefix}/*` に限ること、公開ブロック、任意の費用アラートと削除ルール | `terraform test`（AWS プロバイダをモック。AWS に接続しない） |
 | 一連の操作 | 設定→撮影→一括処理→完了表示、再起動後の再送、中断 | Maestro（検証用バケット・ID プールを使う） |
 
 - **テスト用データ**: `android/app/src/androidTest/assets/images/` に置く（Git LFS）。
   - 配置済み: `bus.jpg`（期待値 `bus`）、`person.jpg`（期待値 `person`）、`empty.jpg`（無地。期待値 `unknown`）。`bus.jpg` と `person.jpg` は Ultralytics 付属の画像（AGPL-3.0）。
   - 追加予定: 破損 JPEG、EXIF 回転付きの画像。
 - **S3 の検証**: Maestro では、検証用バケットに送ったキーを、テスト後に AWS CLI（運用者の権限）で確認・削除する。
+- **jest の設定**: React Navigation などは ESM で配布されるため、`jest.config.js` の `transformIgnorePatterns` で Babel の変換対象に含める。
 
 ---
 
@@ -1020,5 +1146,5 @@ basic-design 2-2 のとおり（下部タブ: `Home` / `Camera` / `Settings`。�
 | --- | --- | --- | --- |
 | U-01 | YOLO26 の AGPL-3.0 ライセンスへの対応 | **決定済み**: ソースコードを AGPL-3.0 で公開する（6-6）。公開先は `https://github.com/tthogho1/snapsort` | 利用者（プロダクトオーナー） |
 | U-02 | YOLO26n を書き出した実物のテンソル形状・レイアウト | **解決済み（2026-12-05）**: 入力 `[1,3,640,640]` NCHW、出力 `[1,300,6]`（`nms=False` で書き出した場合）。6-6 に反映した | — |
-| U-03 | AWS SDK for Kotlin を Android（minSdk 26）で使うときの依存設定と APK サイズ | 実装の初期に検証する。問題があれば、Cognito と S3 の REST を OkHttp と SigV4 で自前実装する案に切り替える | 実装の初期作業で確認する |
-| U-04 | SAF の `SIZE` が取得できないプロバイダーでの送信方法 | 6-3 のとおり、長さを数えてから送る | 実装時 |
+| U-03 | AWS SDK for Kotlin を Android（minSdk 26）で使うときの依存設定と APK サイズ | **解決済み（2026-12-06）**: SDK 1.9.53（`s3`・`cognitoidentity`）をそのまま使う。エミュレータ（API 35）で、実際の ID プールから一時認証情報を取得し、S3 への送信が成功することを確認した。API 26 の実機での動作は未確認 | API 26 の実機は総合テストで確認する |
+| U-04 | SAF の `SIZE` が取得できないプロバイダーでの送信方法 | **実装済み**: 6-3 のとおり、ストリームを一度読んで長さを数え、開き直してから送る | — |

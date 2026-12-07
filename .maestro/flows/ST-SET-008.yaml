@@ -1,0 +1,79 @@
+appId: com.snapsort
+name: ST-SET-008 ベースフォルダの禁止文字でエラーが出る
+tags:
+  - system
+  - settings
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-008（Pictures/snapsort-test を作る）。
+# 環境変数: REGION, BUCKET, POOL_ID（形式が正しい検証用の値）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow: ../subflows/goto-settings.yaml
+# 前提: 対象フォルダ選択済み、リージョン・バケット・ID プール ID は検証用の値
+- runFlow:
+    file: ../subflows/pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-region
+      VALUE: ${REGION}
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-bucket
+      VALUE: ${BUCKET}
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-pool
+      VALUE: ${POOL_ID}
+
+# 手順 1-4: 先頭の「/」、末尾の「/」、「..」、「\」
+- runFlow:
+    file: ../subflows/try-prefix.yaml
+    env:
+      VALUE: "/snapsort"
+- runFlow:
+    file: ../subflows/try-prefix.yaml
+    env:
+      VALUE: "snapsort/"
+- runFlow:
+    file: ../subflows/try-prefix.yaml
+    env:
+      VALUE: "a/../b"
+- runFlow:
+    file: ../subflows/try-prefix.yaml
+    env:
+      VALUE: "a\\b"
+
+# 手順 5: 空 → 「入力してください」
+- runFlow:
+    file: ../subflows/clear-field.yaml
+    env:
+      FIELD_ID: input-prefix
+- runFlow: ../subflows/tap-save.yaml
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-prefix
+      MESSAGE: "入力してください"
+- assertNotVisible: "設定を保存しました"
+
+# ほかの項目（形式が正しいもの）にはエラーが出ない
+- runFlow:
+    file: ../subflows/assert-no-field-error.yaml
+    env:
+      FIELD_ID: input-region
+- runFlow:
+    file: ../subflows/assert-no-field-error.yaml
+    env:
+      FIELD_ID: input-bucket
+- runFlow:
+    file: ../subflows/assert-no-field-error.yaml
+    env:
+      FIELD_ID: input-pool
+- takeScreenshot: ST-SET-008_END

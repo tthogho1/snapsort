@@ -1,0 +1,63 @@
+appId: com.snapsort
+name: ST-SET-005 対象フォルダを別のフォルダへ変更できる
+tags:
+  - system
+  - settings
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-005（Pictures/snapsort-test と snapsort-test2 を作る）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow: ../subflows/goto-settings.yaml
+
+# 前提: 「snapsort-test」で設定済み
+- runFlow:
+    file: ../subflows/pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+- assertVisible:
+    id: folder-name
+    text: "snapsort-test"
+
+# 手順 1-3: snapsort-test2 へ変更
+- runFlow:
+    file: ../subflows/pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test2
+- extendedWaitUntil:
+    visible:
+      id: folder-name
+      text: "snapsort-test2"
+    timeout: 15000
+- assertNotVisible:
+    id: folder-error
+- assertNotVisible:
+    id: toast
+
+# 手順 4: ホームにも反映
+- runFlow: ../subflows/goto-home.yaml
+- assertVisible:
+    id: home-folder-name
+    text: "snapsort-test2"
+
+# 手順 5: 元（snapsort-test）へ選び直す
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow:
+    file: ../subflows/pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+- extendedWaitUntil:
+    visible:
+      id: folder-name
+      text: "snapsort-test"
+    timeout: 15000
+- assertNotVisible:
+    id: folder-error
+- runFlow: ../subflows/goto-home.yaml
+- assertVisible:
+    id: home-folder-name
+    text: "snapsort-test"
+- takeScreenshot: ST-SET-005_END
