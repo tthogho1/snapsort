@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * docs/tests/unit/photo-capturer.md (UT-CAP-001..014).
+ * docs/tests/unit/photo-capturer.md (UT-CAP-001..015).
  * SettingsRepository, SafFolderAccess, CaptureFileNamer and the OutputStream are MockK mocks; AppLogger
  * is the real one writing to a LogBox. Dispatchers.IO is the real one.
  */
@@ -413,5 +413,39 @@ class PhotoCapturerTest {
         assertEquals("UT-CAP-014 second", CaptureOutcome.Saved(second.displayName), next)
         verify(exactly = 0) { rig.saf.delete(second.uri) }
         assertNotEquals("UT-CAP-014 names differ", rig.created.displayName, second.displayName)
+    }
+
+    @Test
+    fun `UT-CAP-015 openOutputStream の最中に取り消されても、開いたストリームを閉じ、作ったファイルを消す`() {
+        val rig = Rig()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val openFinished = AtomicInteger()
+        every { rig.saf.openOutputStream(any()) } answers {
+            rig.events.add("open")
+            started.countDown()
+            check(release.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)) { "the test did not release openOutputStream" }
+            openFinished.incrementAndGet()
+            rig.out
+        }
+        var outcome: CaptureOutcome? = null
+        var cancelled = false
+
+        runBlocking {
+            val job = launch(Dispatchers.Default) { outcome = rig.capturer.capture(rig.writer()) }
+            assertTrue("UT-CAP-015 openOutputStream started", started.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+            job.cancel()
+            release.countDown()
+            job.join()
+            cancelled = job.isCancelled
+        }
+
+        assertEquals("UT-CAP-015 openOutputStream ran to the end", 1, openFinished.get())
+        assertTrue("UT-CAP-015 job cancelled", cancelled)
+        assertNull("UT-CAP-015 no Saved / Failed is returned", outcome)
+        assertEquals("UT-CAP-015 writeJpeg not called", 0, rig.writeCalls.get())
+        verify(exactly = 1) { rig.out.close() }
+        verify(exactly = 1) { rig.saf.delete(rig.created.uri) }
+        assertTrue("UT-CAP-015 close before delete", rig.events.indexOf("close") < rig.events.indexOf("delete"))
     }
 }

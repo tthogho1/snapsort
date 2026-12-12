@@ -247,7 +247,7 @@ sequenceDiagram
     Saf->>Saf: 実際の表示名を取得。違えば（同名があり別名にされた）そのファイルを消して次へ
   end
   Saf-->>P: CreatedFile(uri, displayName)
-  P->>Saf: openOutputStream(uri)
+  P->>Saf: openOutputStream(uri)（取り消さない）
   P->>CX: takePicture(OutputFileOptions(outputStream), captureExecutor)
   alt 成功
     CX-->>P: onImageSaved
@@ -263,7 +263,7 @@ sequenceDiagram
 - 撮影ボタンは、`onCameraReadyChange(ready=true)` を受けてから押せるようにする。`bindToLifecycle` はカメラが開く前に戻るため、バインドではなく `CameraInfo.getCameraState()` が `OPEN` になったことを準備完了とする（エミュレータなどでカメラが開くまで数秒かかっても、押下が空振りしない）。`OPEN` でなくなったとき、解放したときは `ready=false` を送る（ビューの破棄時は送らない）。監視開始時に LiveData が渡す直前の状態は使わない（再バインド直後は前回の `OPEN` が残っているため）。以後の変化だけで判定する。
 - `takePhoto` 1 回に対して、`onCaptureResult` を必ず 1 回だけ返す。画面は、この結果でだけ「保存しています…」を解除する（結果が来ない場合の保険として 15 秒で解除する）。
 - 同名の確認のためにフォルダを一覧しない（数千枚のフォルダでも、撮影から保存完了まで 2 秒以内にするため）。名前が重なるのは、同じ秒に撮影した場合だけ。
-- ファイルの作成は取り消さない。作成の途中で画面が破棄されても、作ったファイルを確実に消すため。
+- ファイルの作成と出力ストリームを開く処理は取り消さない。途中で画面が破棄されても、作ったファイルを確実に消し、開いたストリームを確実に閉じるため（`withContext` は呼び出し元が取り消されていると戻り値を捨てるので、結果はブロックの中で外側の変数に入れる）。
 - `PhotoCapturer` は、失敗をすべて `Failed` として返す（例外を投げるのは取り消しだけ）。`SnapCameraView` 側にも、想定外の例外で アプリが落ちないための保護を置く。
 - 一括処理と同時に動いた場合: 作成直後の 0 バイトのファイルは、一括処理の対象にしない（`FolderScanner`）。書き込み中（ミリ秒単位）の JPEG を読んだ場合は、読み込みの失敗として記録され、次回の処理で再試行される。
 
@@ -1119,7 +1119,7 @@ export default codegenNativeComponent<NativeProps>('SnapCameraView') as Componen
 | 項目 | 内容 |
 | --- | --- |
 | ユースケース | `Preview`（`PreviewView`。`COMPATIBLE` モード＝TextureView で、React のレイアウトの中に収める。`FILL_CENTER`）+ `ImageCapture`（`CAPTURE_MODE_MINIMIZE_LATENCY`）。背面カメラだけ（前面カメラ・フラッシュ・ズームは扱わない） |
-| ライフサイクル | `active=true` で `bindToLifecycle`、`false` または Activity の停止で `unbindAll`。バインド後は `cameraInfo.cameraState`（LiveData）を Activity のライフサイクルで監視し、`OPEN` かどうかを `onCameraReadyChange` で送る。監視開始時に LiveData が渡す直前の状態は使わず（再バインド直後は前回の `OPEN` が残っているため）、以後の変化だけで判定する。解放時に監視を外す |
+| ライフサイクル | `active=true` で `bindToLifecycle`、`false` または Activity の停止で `unbindAll`。バインド後は `cameraInfo.cameraState`（LiveData）を Activity のライフサイクルで監視し、`OPEN` かどうかを `onCameraReadyChange` で送る。監視開始時に LiveData が渡す直前の状態は使わず（再バインド直後は前回の `OPEN` が残っているため）、以後の変化だけで判定する。解放時に監視を外す。`ProcessCameraProvider.getInstance` の完了通知は、最新の `bind` のものだけを使う（`bind`・`unbind` のたびに世代を進め、古い通知は無視する。タブを離れてすぐ戻ったときに二重にバインドしないため） |
 | 保存 | `ImageCapture.OutputFileOptions.Builder(outputStream)`。EXIF の回転・撮影日時は CameraX が書き込む |
 | エラー処理 | バインドの失敗: `onCameraError(E_CAMERA_UNAVAILABLE)`。画面は「カメラを再起動」ボタンを出し、押されたらビューを作り直す（タブに戻ったときも再起動する）<br>撮影の失敗: `onCaptureResult(ok=false, E_CAPTURE_FAILED)` |
 | レイアウト | React はネイティブビューの子を配置しないため、`requestLayout` で `PreviewView` を自分で measure・layout する |

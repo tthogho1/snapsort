@@ -80,6 +80,9 @@ class SnapCameraView(
         }
     private var subscribing = false
 
+    /** Bumped by every bind and unbind: only the latest bind's provider callback may bind the camera. */
+    private var bindGeneration = 0
+
     init {
         addView(previewView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
@@ -132,10 +135,12 @@ class SnapCameraView(
     private fun sendResult(outcome: CaptureOutcome) = dispatch { surface, tag -> CaptureResultEvent(surface, tag, outcome) }
 
     private fun bind() {
+        val generation = ++bindGeneration
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
-            // The tab may have been left while the provider was starting.
-            if (!active) return@addListener
+            // The tab may have been left while the provider was starting, or left and shown again:
+            // then a newer bind owns the camera and this callback must not bind it a second time.
+            if (!active || generation != bindGeneration) return@addListener
             try {
                 val cameraProvider = future.get()
                 val owner =
@@ -171,6 +176,7 @@ class SnapCameraView(
     }
 
     private fun unbind() {
+        bindGeneration++
         cameraState?.removeObserver(cameraStateObserver)
         cameraState = null
         setReady(false)

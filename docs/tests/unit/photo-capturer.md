@@ -5,6 +5,12 @@
 - 対象: `camera/PhotoCapturer.kt`（`capture(writeJpeg)`、`CaptureOutcome.Saved` / `Failed`）
 - インプット: 詳細設計書 1-6（撮影のシーケンス: フォルダ確認 → 一覧なしの名前決め → 取り消さない作成 → 書き込み → 失敗時の削除 → 結果は必ず 1 回）、3-1（`Dispatchers.IO`・取り消し）、3-3（ログに `captureId`）、3-4（削除してよいのは、作成した撮影の失敗ファイルだけ）、5-2（`E_CAPTURE_FAILED` の範囲）、2-4（PhotoCapturer）
 
+## 更新履歴
+
+| 日付 | 変更内容 | 変更理由 |
+|---|---|---|
+| 2026-12-12 | UT-CAP-015 を追加（`openOutputStream` の実行中に取り消されても、開いたストリームを閉じ、作ったファイルを消し、`CancellationException` を伝える） | PR #1 のレビュー指摘。`openOutputStream` を NonCancellable のブロック内で外側の変数に代入して開き、`try` の中で開いて `finally` で閉じる実装修正（PhotoCapturer.kt）に合わせて追加 |
+
 ## 1. テスト方針
 
 - CameraX に依存しない。JPEG を書く処理は `capture` の引数 `writeJpeg: suspend (OutputStream) -> Unit` として渡されるため、テストではフェイクのラムダに置き換える。JUnit 5 + Robolectric（`Uri.parse` のため）+ MockK + kotlinx-coroutines-test（`runTest` / `runBlocking`）で JVM 上で実行する（実行手段: junit）。端末は使わない。
@@ -391,3 +397,36 @@ CameraX の保存失敗に相当する例外で、空（または途中まで）
 - 1 回目: `Failed(E_CAPTURE_FAILED)`、`delete(doc/1)` が呼ばれる
 - 2 回目: `Saved(...)`、`delete(doc/2)` は呼ばれない
 - 同じ `PhotoCapturer` のインスタンスで両方が実行できる
+
+## ストリームを開く最中の取り消し（PR #1 レビュー指摘、2026-12-12 追加）
+
+## UT-CAP-015 openOutputStream の最中に取り消されても、開いたストリームを閉じ、作ったファイルを消す
+
+- **ID**: UT-CAP-015
+- **観点**: 非同期処理
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`openOutputStream` は取り消されないブロック（NonCancellable）の中で、外側の変数に代入して開く。呼び出し側が取り消されても、開いたストリームの参照が失われず、`finally` で（NonCancellable + IO で）必ず 1 回閉じられることを確認する。あわせて、作ったファイルが削除され、`CancellationException` が伝わり（`Failed` にならない）、取り消し後に `writeJpeg` が呼ばれないことを確認する（UT-CAP-010 の「作成の最中」、UT-CAP-009 の「書き込みの最中」の間の段階）。
+
+### 前提条件
+
+- `saf.openOutputStream` が `CountDownLatch` で止まり、解放されると `out`（MockK の `OutputStream`）を返す（呼び出しの開始を `CompletableDeferred` で通知する）。UT-CAP-010 と同じ方法
+- `saf.createUniqueFile` は標準のテストデータ（`doc/1`）を即座に返す。`saf.delete` は `true`
+- `val job = launch { capturer.capture(writeJpeg) }`
+
+### 入力
+
+- `openOutputStream` の開始を待つ → `job.cancel()` → ラッチを解放 → `job.join()`
+
+### 期待結果
+
+- `openOutputStream` が最後まで実行される（`CancellationException` で中断されない）
+- ジョブは取り消し状態で終わる（`job.isCancelled`）。`Failed` / `Saved` は返らず、`CancellationException` が伝わる
+- `out.close()` が 1 回呼ばれる（開いたストリームを閉じ忘れず、二重に閉じない）
+- `saf.delete(created.uri)` が 1 回呼ばれる
+- `close` は `delete` より前に呼ばれる
+- `writeJpeg` が呼ばれない（開いた後に取り消しを確認して止まる）
+- `Saved` のログ（`saved …`）が出ない

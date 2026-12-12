@@ -69,7 +69,7 @@ import java.util.concurrent.ExecutionException
 import androidx.camera.core.CameraState.Type as T
 
 /**
- * docs/tests/unit/snap-camera-view.md (UT-SCV-001..030). CameraX is never bound: "ready to capture" is
+ * docs/tests/unit/snap-camera-view.md (UT-SCV-001..031). CameraX is never bound: "ready to capture" is
  * made by setting the private `imageCapture` field, and the provider start-up is a ListenableFuture
  * whose listener the test runs by hand. Events are collected from a mocked EventDispatcher.
  */
@@ -834,6 +834,61 @@ class SnapCameraViewTest {
             verify(exactly = 1) {
                 c.provider.bindToLifecycle(any<LifecycleOwner>(), any<CameraSelector>(), *anyVararg<UseCase>())
             }
+        }
+    }
+
+    // ---- 3-9. stale provider listeners (2026-12-12) ----
+
+    @Test
+    fun `UT-SCV-031 タブを離れてすぐ戻ったとき、古い世代のリスナーは何もせず、最新のリスナーだけがバインドする`() {
+        // A: the older listener runs last. B: the older listener runs first (after the second bind).
+        for (olderRunsLast in listOf(true, false)) {
+            val label = if (olderRunsLast) "A" else "B"
+            events.clear()
+            val c = CamRig()
+            val future1 = mockk<ListenableFuture<ProcessCameraProvider>>(relaxed = true)
+            val future2 = mockk<ListenableFuture<ProcessCameraProvider>>(relaxed = true)
+            val listener1 = slot<Runnable>()
+            val listener2 = slot<Runnable>()
+            every { future1.get() } returns c.provider
+            every { future2.get() } returns c.provider
+            every { future1.addListener(capture(listener1), any()) } just Runs
+            every { future2.addListener(capture(listener2), any()) } just Runs
+            every { ProcessCameraProvider.getInstance(any()) } returnsMany listOf(future1, future2)
+
+            c.view.setActive(true)
+            c.view.setActive(false)
+            c.view.setActive(true)
+            verify(exactly = 2) { ProcessCameraProvider.getInstance(any()) }
+
+            if (olderRunsLast) {
+                listener2.captured.run()
+                idle()
+                listener1.captured.run()
+                idle()
+            } else {
+                listener1.captured.run()
+                idle()
+                assertNull("UT-SCV-031 $label imageCapture after the stale listener", imageCapture(c.view))
+                verify(exactly = 0) { c.provider.unbindAll() }
+                verify(exactly = 0) {
+                    c.provider.bindToLifecycle(any<LifecycleOwner>(), any<CameraSelector>(), *anyVararg<UseCase>())
+                }
+                listener2.captured.run()
+                idle()
+            }
+            c.push(T.OPEN)
+
+            verify(exactly = 0) { future1.get() }
+            verify(exactly = 1) { future2.get() }
+            verify(exactly = 1) { c.provider.unbindAll() }
+            verify(exactly = 1) {
+                c.provider.bindToLifecycle(any<LifecycleOwner>(), any<CameraSelector>(), *anyVararg<UseCase>())
+            }
+            assertEquals("UT-SCV-031 $label no onCameraError", 0, cameraErrorCount())
+            assertTrue("UT-SCV-031 $label observed", c.live.hasObservers())
+            assertEquals("UT-SCV-031 $label ready", listOf<Any?>(true), readyValues())
+            assertNotNull("UT-SCV-031 $label imageCapture", imageCapture(c.view))
         }
     }
 }

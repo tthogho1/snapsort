@@ -57,12 +57,16 @@ class PhotoCapturer(
             }
             coroutineContext.ensureActive()
             val file = checkNotNull(created)
-            val out = withContext(Dispatchers.IO) { saf.openOutputStream(file.uri) }
+            // Opened inside the try and assigned inside the block, for the same reason as `created`:
+            // a stream opened just as the capture is cancelled must still be closed below.
+            var out: OutputStream? = null
             try {
-                writeJpeg(out)
+                withContext(NonCancellable + Dispatchers.IO) { out = saf.openOutputStream(file.uri) }
+                coroutineContext.ensureActive()
+                writeJpeg(checkNotNull(out))
             } finally {
                 // Off the main thread: a cloud-backed provider may wait for a sync on close.
-                withContext(NonCancellable + Dispatchers.IO) { out.close() }
+                out?.let { stream -> withContext(NonCancellable + Dispatchers.IO) { stream.close() } }
             }
             log.i("saved ${file.displayName}")
             CaptureOutcome.Saved(file.displayName)

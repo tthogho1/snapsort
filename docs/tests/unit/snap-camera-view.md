@@ -12,6 +12,7 @@
 | 2026-12-07 | 新規作成（UT-SCV-001〜016） | カメラ撮影（F-03）の追加 |
 | 2026-12-11 | UT-SCV-017〜029 を追加。UT-SCV-013 の登録イベントの期待結果を 2 件から 3 件（`topCameraReadyChange → onCameraReadyChange` を追加）に更新。UT-SCV-012 の確認対象に `CameraReadyChangeEvent` は含めず、UT-SCV-026 で確認する | 「カメラ準備完了」イベント `onCameraReadyChange({ ready })` の追加（設計書 1-6・2-4・6-1・6-5・7-2、basic-design SCR-02・3-2 の更新に伴う）。UT-SCV-013 は Manager の登録が 3 件になったため整合させた |
 | 2026-12-11 | UT-SCV-030 を追加（監視開始時に LiveData が同期的に渡す直前の値を無視し、以後の変化だけで ready を判定する） | 結合テスト IT-CAM-052（実 CameraX）で、タブに戻って再バインドした直後に `onCameraReadyChange` が `true` → `false` → `true` とチャタリングした。原因は `LiveData.observe()` が呼び出し中に前回セッションの古い `OPEN` を渡すため。実装修正（SnapCameraView.kt）に合わせて追加。設計書 1-6・6-5 にも追記 |
+| 2026-12-12 | UT-SCV-031 を追加（タブを離れてすぐ戻ったとき、古い世代のプロバイダー準備完了リスナーは何もしない） | PR #1 のレビュー指摘。`bind()` / `unbind()` が `bindGeneration` を増やし、リスナーは active でない、または自分の世代が最新でなければ何もしない実装修正（SnapCameraView.kt）に合わせて追加 |
 
 ## 1. テスト方針
 
@@ -801,3 +802,40 @@ unbind で ready が false に戻った後、再バインドして `OPEN` にな
   - その後 `OPENING` → `OPEN` と変化したら `ready=true` が 1 回（合計 1 回）
 - 両方で `cameraStateLive.hasObservers()` が true で、監視は 1 つだけ
 - `true` の後に `false` が送られていない（チャタリングなし）
+
+## 世代管理（PR #1 レビュー指摘、2026-12-12 追加）
+
+### 3-9. 古いプロバイダー準備完了リスナーの無効化（SnapCameraView）
+
+## UT-SCV-031 タブを離れてすぐ戻ったとき、古い世代のリスナーは何もせず、最新のリスナーだけがバインドする
+
+- **ID**: UT-SCV-031
+- **観点**: 非同期処理
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`bind()` は呼ばれるたびに、`unbind()` も呼ばれるたびに `bindGeneration` を増やす。`ProcessCameraProvider.getInstance` の `Future` のリスナーは、`active` でない、または自分の世代が最新でなければ何もしない。`setActive(true)` → `setActive(false)` → `setActive(true)` と素早く切り替え、1 回目の `Future` のリスナーが 2 回目の `bind()` の後に実行されても、古いリスナーが `unbindAll` / `bindToLifecycle` を呼ばず、`cameraState` の監視を二重に付けないことを確認する（`active` は再び true なので、UT-SCV-008 の `active` による判定だけでは防げない）。リスナーの実行順が逆（新しい方が先）でも、古い方は何もしないことを合わせて確認する。
+
+### 前提条件
+
+- 1 章のカメラ準備完了の再現どおり（`provider`・`camera`・`cameraStateLive`・Activity）。ただし `getInstance(context)` は呼ばれるたびに、完了済みの別々の `ListenableFuture`（`future1`、`future2`）を順に返し、各 `addListener` に渡されたリスナーを即実行せずに保持する（`listener1`、`listener2`。手動で任意の順に実行できる）
+- `provider.bindToLifecycle` は `camera` を返す。`cameraStateLive` は初期値なし
+- 場合（`it.each`）:
+  - A: 古い方が後に実行される（`listener2` の後に `listener1`）
+  - B: 古い方が先に実行される（`listener1` の後に `listener2`。1 回目のリスナーが 2 回目の `bind` の後に実行される）
+
+### 入力
+
+- 共通: `setActive(true)` → `setActive(false)` → `setActive(true)`（ここまでで `getInstance` が 2 回呼ばれ、リスナーは未実行）
+- A: `listener2` を実行（メインスレッド）→ `idle` → `listener1` を実行 → `idle` → `cameraStateLive` に `OPEN` → `idle`
+- B: `listener1` を実行 → `idle` → `listener2` を実行 → `idle` → `cameraStateLive` に `OPEN` → `idle`
+
+### 期待結果
+
+- 両方で、古い世代のリスナー（`listener1`）は何もしない: `future1.get()` が呼ばれない／`provider.unbindAll()` と `provider.bindToLifecycle` が `listener1` の実行によって呼ばれない／`onCameraError` のイベントが出ない
+- 両方で、最新のリスナー（`listener2`）だけがバインドする: `provider.bindToLifecycle` が合計 1 回のみ
+- 両方で、`cameraStateLive.hasObservers()` が true で、監視は 1 つだけ（二重に付いていない）
+- 両方で、`OPEN` の後に `onCameraReadyChange` が 1 回: `ready = true`（二重送出がない）
+- B で `listener1` を実行した時点では、`imageCapture` は null のまま（古いリスナーが撮影可能な状態を作らない）
