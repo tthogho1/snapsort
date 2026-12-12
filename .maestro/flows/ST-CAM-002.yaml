@@ -1,0 +1,45 @@
+appId: com.snapsort
+name: ST-CAM-002 初めてカメラタブを開くと権限を求められ、許可するとプレビューが出る
+tags:
+  - system
+  - camera
+  - permission
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-002。カメラの権限は「未決定」で起動する（clearState + permissions: all: unset）。
+- launchApp:
+    clearState: true
+    permissions:
+      all: unset
+- runFlow: ../subflows/wait-ready.yaml
+
+# 手順 1: ホーム・設定を開いても許可の画面は出ない（設定の準備のためのフォルダ選択もここで行う）
+- assertNotVisible: ".*(take pictures|写真(と|や)動画).*"
+- runFlow: ../subflows/goto-settings.yaml
+- assertNotVisible: ".*(take pictures|写真(と|や)動画).*"
+- runFlow:
+    file: ../subflows/pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+- runFlow: ../subflows/goto-home.yaml
+- assertNotVisible: ".*(take pictures|写真(と|や)動画).*"
+
+# 手順 2-3: カメラタブで許可の画面が出る → 許可
+- tapOn:
+    id: tab-camera
+- extendedWaitUntil:
+    visible: ".*(take pictures|写真(と|や)動画).*"
+    timeout: 15000
+- takeScreenshot: ST-CAM-002_DIALOG
+- runFlow: ../subflows/camera-permission-allow.yaml
+
+# 手順 4: プレビューと撮影ボタン。権限の案内は出ない
+- runFlow: ../subflows/wait-camera-preview.yaml
+
+# 以後、カメラタブを開き直しても許可の画面は出ない
+- runFlow: ../subflows/goto-home.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+- assertNotVisible: ".*(take pictures|写真(と|や)動画).*"
+- takeScreenshot: ST-CAM-002_END

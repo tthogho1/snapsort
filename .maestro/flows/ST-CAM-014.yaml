@@ -1,0 +1,58 @@
+appId: com.snapsort
+name: ST-CAM-014 拒否を重ねて「今後表示しない」状態になると「設定を開く」が出て、端末の設定画面が開く
+tags:
+  - system
+  - camera
+  - permission
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-014。
+# 前提の「ST-CAM-012 の直後（1 回拒否）」はこのフロー内で作る。
+# Android では 2 回目の拒否で許可の画面が出なくなる（API 35 のエミュレータ）。端末によって回数が違う場合は、
+# 手順 1-2 の繰り返しを増やす（仕様書の補足）。
+- launchApp:
+    clearState: true
+    permissions:
+      all: unset
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/camera-permission-deny.yaml
+- extendedWaitUntil:
+    visible:
+      id: camera-request
+    timeout: 10000
+
+# 手順 1-2: もう一度「カメラを許可する」→「許可しない」
+- tapOn:
+    id: camera-request
+- runFlow: ../subflows/camera-permission-deny.yaml
+
+# 手順 3: ボタンが「設定を開く」に変わる（「カメラを許可する」は出ない）
+- extendedWaitUntil:
+    visible:
+      id: camera-open-settings
+    timeout: 10000
+- assertVisible:
+    id: camera-open-settings
+    text: "設定を開く"
+- assertVisible: "カメラを使用できません。設定でカメラの権限を許可してください"
+- assertNotVisible:
+    id: camera-request
+- assertNotVisible: "カメラを許可する"
+- takeScreenshot: ST-CAM-014_BLOCKED
+
+# 手順 4: 端末の設定画面（snapsort のアプリ情報）が開く
+- tapOn:
+    id: camera-open-settings
+- extendedWaitUntil:
+    visible: ".*(App info|アプリ情報|Permissions|権限).*"
+    timeout: 15000
+- assertVisible: ".*[sS]nap[sS]ort.*"
+- takeScreenshot: ST-CAM-014_END
+
+# 後始末: 端末の設定画面から戻る。アプリは終了していない
+- back
+- extendedWaitUntil:
+    visible:
+      id: camera-screen
+    timeout: 15000

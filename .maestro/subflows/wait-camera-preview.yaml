@@ -1,0 +1,20 @@
+appId: com.snapsort
+---
+# カメラ画面（権限あり・フォルダ設定済み）の基準表示を待つ: プレビューと押せる「撮影」ボタン。案内は出ない。
+# 待ち時間は 15 秒（2 秒以内の確認が要るケースは wait-camera-preview-2s.yaml）。
+- extendedWaitUntil:
+    visible:
+      id: camera-preview
+    timeout: 15000
+- extendedWaitUntil:
+    visible:
+      id: shutter-button
+      enabled: true
+    timeout: 15000
+- assertVisible:
+    id: shutter-button
+    text: "撮影"
+- assertNotVisible:
+    id: camera-folder-banner
+- assertNotVisible:
+    id: camera-permission

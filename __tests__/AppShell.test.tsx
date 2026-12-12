@@ -1,11 +1,12 @@
 /**
- * App root, tabs and the camera placeholder. Spec: docs/tests/unit/app.md (UT-APP-*).
+ * App root, tabs and the camera screen connection. Spec: docs/tests/unit/app.md (UT-APP-*).
  * (Screen flows live in App.test.tsx.)
  */
-import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { DeviceEventEmitter, PermissionsAndroid, StatusBar } from 'react-native';
 import App from '../src/App';
+import { pinAppState, restoreAppState } from '../src/test/appState';
 import NativeSnapSort from '../src/specs/NativeSnapSort';
 import type { BatchStatus, Settings } from '../src/types';
 import { EMPTY_SETTINGS, createNativeMock, deferred, resetNativeMock } from '../src/test/mockSnapSort';
@@ -17,12 +18,20 @@ jest.mock('../src/specs/NativeSnapSort', () => ({
 
 const native = NativeSnapSort as unknown as ReturnType<typeof createNativeMock>;
 
+let permCheck: jest.SpyInstance;
+let permRequest: jest.SpyInstance;
+
 beforeEach(() => {
   resetNativeMock(native);
+  // The RN preset's AppState.currentState is a jest.fn: pin the app to the foreground.
+  pinAppState('active');
+  permCheck = jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(true);
+  permRequest = jest.spyOn(PermissionsAndroid, 'request').mockResolvedValue('granted');
 });
 
 afterEach(() => {
   jest.restoreAllMocks();
+  restoreAppState();
 });
 
 const press = (testID: string) => fireEvent.press(screen.getByTestId(testID));
@@ -59,42 +68,54 @@ describe('App shell', () => {
     expect(selected('tab-settings')).toBe(false);
   });
 
-  it('UT-APP-004 カメラのタブを押すと準備中の画面が表示される', async () => {
+  it('UT-APP-004 カメラのタブを押すとカメラ画面が表示される', async () => {
     await render(<App />);
     await screen.findByTestId('home-screen');
     await press('tab-camera');
     expect(await screen.findByTestId('camera-screen')).toBeOnTheScreen();
-    expect(screen.getByText('カメラは準備中です')).toBeOnTheScreen();
+    expect(await screen.findByTestId('camera-preview')).toBeOnTheScreen();
+    expect(screen.getByTestId('shutter-button')).toHaveTextContent('撮影');
+    expect(screen.queryByText('カメラは準備中です')).toBeNull();
     expect(
-      screen.getByText('撮影した写真を対象フォルダに保存する機能は、次のバージョンで追加します。'),
-    ).toBeOnTheScreen();
+      screen.queryByText('撮影した写真を対象フォルダに保存する機能は、次のバージョンで追加します。'),
+    ).toBeNull();
     // The header title and the tab label are both "カメラ".
     expect(screen.getAllByText('カメラ').length).toBeGreaterThanOrEqual(2);
     expect(selected('tab-camera')).toBe(true);
     expect(selected('tab-home')).toBe(false);
   });
 
-  it('UT-APP-005 カメラの準備中画面はカメラやネイティブ機能を使わない', async () => {
-    const request = jest.spyOn(PermissionsAndroid, 'request');
-    const check = jest.spyOn(PermissionsAndroid, 'check');
+  it('UT-APP-005 カメラ画面はタブを開いたときにだけカメラの権限を確認する', async () => {
     await render(<App />);
     await screen.findByTestId('home-screen');
     await settled();
     for (const key of ['startBatch', 'cancelBatch', 'saveSettings', 'pickTargetFolder', 'testConnection'] as const) {
       native[key].mockClear();
     }
+    expect(permCheck).not.toHaveBeenCalled();
+    expect(permRequest).not.toHaveBeenCalled();
 
     await press('tab-camera');
-    const camera = await screen.findByTestId('camera-screen');
-
-    expect(request).not.toHaveBeenCalled();
-    expect(check).not.toHaveBeenCalled();
+    await screen.findByTestId('camera-screen');
+    await waitFor(() => expect(permCheck).toHaveBeenCalledTimes(1));
+    expect(permCheck).toHaveBeenCalledWith(PermissionsAndroid.PERMISSIONS.CAMERA);
+    expect(permRequest).not.toHaveBeenCalled();
     expect(native.startBatch).not.toHaveBeenCalled();
     expect(native.cancelBatch).not.toHaveBeenCalled();
     expect(native.saveSettings).not.toHaveBeenCalled();
     expect(native.pickTargetFolder).not.toHaveBeenCalled();
     expect(native.testConnection).not.toHaveBeenCalled();
-    expect(within(camera).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('UT-APP-005 権限がなければ案内が表示され、プレビューと撮影ボタンは表示されない', async () => {
+    permCheck.mockResolvedValue(false);
+    permRequest.mockResolvedValue('denied');
+    await render(<App />);
+    await screen.findByTestId('home-screen');
+    await press('tab-camera');
+    expect(await screen.findByTestId('camera-permission')).toBeOnTheScreen();
+    expect(screen.queryByTestId('camera-preview')).toBeNull();
+    expect(screen.queryByTestId('shutter-button')).toBeNull();
   });
 
   it('UT-APP-006 設定のタブを押すと設定画面が表示される', async () => {
@@ -114,6 +135,9 @@ describe('App shell', () => {
 
     await press('tab-camera');
     expect(await screen.findByTestId('camera-screen')).toBeTruthy();
+    await settled();
+    // Home first load + Camera first load.
+    expect(native.getSettings).toHaveBeenCalledTimes(2);
     await press('tab-settings');
     expect(await screen.findByTestId('settings-screen')).toBeTruthy();
     await settled();
@@ -121,8 +145,8 @@ describe('App shell', () => {
     expect(await screen.findByTestId('home-screen')).toBeTruthy();
     await settled();
 
-    // Home first load + Settings first load + Home refocus.
-    expect(native.getSettings).toHaveBeenCalledTimes(3);
+    // Home first + Camera first + Settings first + Home refocus.
+    expect(native.getSettings).toHaveBeenCalledTimes(4);
     // Spec: each screen that uses batch state reads it once on mount (Home + Settings).
     expect(native.getBatchStatus).toHaveBeenCalledTimes(2);
   });

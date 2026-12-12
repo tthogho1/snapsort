@@ -1,0 +1,6 @@
+appId: com.snapsort
+---
+# 保存メッセージが消えるのを待つ（数秒で消える）。
+- extendedWaitUntil:
+    notVisible: "保存しました（次回の処理で分類・送信します）.*"
+    timeout: 15000

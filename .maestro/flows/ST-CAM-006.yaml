@@ -1,0 +1,21 @@
+appId: com.snapsort
+name: ST-CAM-006 続けて撮影でき、保存メッセージが撮影ボタンを隠さない
+tags:
+  - system
+  - camera
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-006（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 手順 4（SNAP_ の JPEG が 3 枚・名前がすべて異なる）と後始末: scripts/snap-files.sh expect 3（run-case.sh が実行）。
+# メッセージが消えるのを待たずに続けて押す。shoot.yaml は「前のメッセージと違うファイル名」が出るまで待つため、
+# 撮影ボタンがメッセージに隠れて押せなかった場合は、このフローが失敗する（またはファイルが 3 枚にならない）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+
+- runFlow: ../subflows/shoot.yaml
+- runFlow: ../subflows/shoot.yaml
+- runFlow: ../subflows/shoot.yaml
+- takeScreenshot: ST-CAM-006_END

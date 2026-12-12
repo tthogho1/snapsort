@@ -7,8 +7,22 @@ appId: com.snapsort
     file: scroll-to.yaml
     env:
       TARGET_ID: ${FIELD_ID}
+# Gboard の初回ダイアログ「Try out your stylus」（Reset / Cancel / Next）が入力欄を覆うことがある。
+# 出ていれば Cancel で閉じる（出ていなくても通る）。入力欄のタップ前とタップ後の両方で確認する。
+- runFlow:
+    when:
+      visible: "Try out your stylus.*"
+    commands:
+      - tapOn: "Cancel"
 - tapOn:
     id: ${FIELD_ID}
+- runFlow:
+    when:
+      visible: "Try out your stylus.*"
+    commands:
+      - tapOn: "Cancel"
+      - tapOn:
+          id: ${FIELD_ID}
 - eraseText: 100
 - tapOn:
     id: ${FIELD_ID}

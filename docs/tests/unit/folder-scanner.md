@@ -306,3 +306,79 @@
 ### 期待結果
 
 - 1 件残り、`sizeBytes` は `null` のまま
+
+## 0 バイトのファイルの除外（2026-12-07 追加）
+
+- 対象機能: カメラ撮影（changes/20261207-camera-capture）
+- インプット: 詳細設計書 5-1（0 バイトのファイルは対象外）、1-6（撮影のファイルは、作成の後、JPEG を書き終えるまで 0 バイトのため、同時に始まった一括処理が拾わない）、basic-design 4-2 BAT-01 手順 2
+- 方針: 既存の方針（`select` の純粋な関数・junit）に従う。`sizeBytes` が `0`・`1`・`null` のファイルの扱いだけを見る。
+
+## UT-SCAN-013 0 バイトのファイルは対象から除く
+
+- **ID**: UT-SCAN-013
+- **観点**: 境界値
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+対象の MIME でも、`sizeBytes = 0` のファイルは残らないことを確認する（撮影の途中のファイルを一括処理が読まないため）。
+
+### 前提条件
+
+- `sdkInt = 35`
+
+### 入力
+
+- `empty.jpg`（`image/jpeg`、`sizeBytes = 0`）/ `empty.png`（`image/png`、`sizeBytes = 0`）/ `empty.heic`（`image/heic`、`sizeBytes = 0`）（`it.each`）
+
+### 期待結果
+
+- すべて除外（空のリスト）
+
+## UT-SCAN-014 サイズが 1 バイト以上なら残し、サイズ不明（null）も残す
+
+- **ID**: UT-SCAN-014
+- **観点**: 境界値
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+0 / 1 / 大きな値 / null の境界を、同じ一覧の中で確認する（UT-SCAN-012 は null 単独の確認。ここでは 0 バイトのファイルと混在しても、null が 0 として扱われないことを確認する）。
+
+### 前提条件
+
+- `sdkInt = 35`
+
+### 入力
+
+- `a.jpg`（`sizeBytes = 0`）/ `b.jpg`（`1`）/ `c.jpg`（`Long.MAX_VALUE`）/ `d.jpg`（`null`）/ `e.jpg`（`0`）
+
+### 期待結果
+
+- `b.jpg, c.jpg, d.jpg` の順（0 バイトの `a.jpg`・`e.jpg` は除外、`d.jpg` の `sizeBytes` は `null` のまま）
+
+## UT-SCAN-015 0 バイトの除外と MIME の絞り込み・並べ替えを同時に行う
+
+- **ID**: UT-SCAN-015
+- **観点**: 組み合わせ
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`scan` を通しても、0 バイトのファイルが落ち、残りが表示名の順に並ぶことを確認する。
+
+### 前提条件
+
+- `sdkInt = 27`。`saf.listChildren(treeUri)` が次を返す: `SNAP_20261207_140510.jpg`（`image/jpeg`、`sizeBytes = 0`。撮影中）/ `SNAP_20261207_140509.jpg`（`image/jpeg`、`sizeBytes = 2048`）/ `memo.txt`（`text/plain`、`sizeBytes = 10`）/ `a.heic`（`image/heic`、`sizeBytes = 100`）/ `IMG_1.png`（`image/png`、`sizeBytes = null`）
+
+### 入力
+
+- `scanner.scan(treeUri)`
+
+### 期待結果
+
+- `IMG_1.png, SNAP_20261207_140509.jpg`（`SNAP_…0510.jpg` は 0 バイトのため除外、`memo.txt` と `a.heic`（API 27）は MIME で除外）
+- `saf.listChildren(treeUri)` が 1 回だけ呼ばれる

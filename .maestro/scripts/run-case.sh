@@ -40,5 +40,16 @@ for id in "$@"; do
   maestro --device "$ANDROID_SERIAL" test "$flow" "${env_args[@]}" \
     --format junit --output ".maestro/reports/$id.xml" \
     --test-output-dir ".maestro/evidence/$id" || status=1
+  # カメラのケース: 撮影したファイルの確認（仕様書の adb shell ls）と後始末。確認した枚数はケースごとに固定
+  case "$id" in
+    ST-CAM-004|ST-CAM-005|ST-CAM-011|ST-CAM-013|ST-CAM-017|ST-CAM-022) snaps=1 ;;
+    ST-CAM-016|ST-CAM-008|ST-CAM-023) snaps=2 ;;
+    ST-CAM-006) snaps=3 ;;
+    ST-CAM-*) snaps=0 ;;
+    *) snaps= ;;
+  esac
+  if [ -n "$snaps" ]; then
+    "$here/snap-files.sh" expect "$snaps" || status=1
+  fi
 done
 exit $status

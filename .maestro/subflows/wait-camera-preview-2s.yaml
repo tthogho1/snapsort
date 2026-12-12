@@ -1,0 +1,12 @@
+appId: com.snapsort
+---
+# wait-camera-preview.yaml の「プレビューは 2 秒以内」版（要件 5-2-2。ST-CAM-001・016・017）。
+# 呼ぶ直前にカメラタブを押しておく（または前面へ戻しておく）。エミュレータの値は参考値（仕様書 ST-CAM-001 の補足）。
+# 2 秒の対象はプレビュー（camera-preview）だけ。「撮影」ボタンが押せるまでの時間は 2 秒の目標とは別で、
+# 目標値を設けず記録のみ（エミュレータでは約 5 秒かかる）なので、押せるまでは通常の待ち（15 秒）で待つ。
+# 押せるまでの時間は commands.json の各コマンドの所要時間に残る。
+- extendedWaitUntil:
+    visible:
+      id: camera-preview
+    timeout: 2000
+- runFlow: wait-camera-preview.yaml

@@ -1,0 +1,15 @@
+appId: com.snapsort
+---
+# カメラケースの共通の前提「設定済み（対象フォルダ選択済み）」を作る。ホーム画面に戻って終わる。
+# 呼ぶ側が先に launchApp（clearState: true と、必要なら permissions）を済ませておく。
+# S3 の設定は撮影に不要なので入れない（フォルダの選択だけでよい。選んだ時点で保存される）。
+# 一括処理まで行うケース（ST-CAM-008/011）は setup-batch.yaml を使う。
+# 前提: runner が prepare-case.sh で Pictures/snapsort-test を作ってある。
+- runFlow: wait-ready.yaml
+- runFlow: goto-settings.yaml
+- runFlow:
+    file: pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+- runFlow: goto-home.yaml

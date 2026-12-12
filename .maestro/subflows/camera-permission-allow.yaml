@@ -1,0 +1,12 @@
+appId: com.snapsort
+---
+# 端末のカメラ許可画面で「アプリの使用中のみ」（または「許可」）を押す。
+# 許可画面は OS で文言・id が変わるため、英語・日本語の正規表現で押す。
+# 許可画面の識別は「take pictures and record video／写真と動画の撮影」の文言（アプリ内の「写真」と区別する）。
+- extendedWaitUntil:
+    visible: ".*(take pictures|写真(と|や)動画).*"
+    timeout: 15000
+- tapOn: "While using the app|アプリの使用中のみ|Allow|許可"
+- extendedWaitUntil:
+    notVisible: ".*(take pictures|写真(と|や)動画).*"
+    timeout: 10000
