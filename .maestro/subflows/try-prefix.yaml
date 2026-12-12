@@ -1,0 +1,16 @@
+appId: com.snapsort
+---
+# ベースフォルダに VALUE を入れて保存し、MSG-043 が出ること・保存されないことを確認する（ST-SET-008 用）。
+# 入力: VALUE
+- runFlow:
+    file: set-field.yaml
+    env:
+      FIELD_ID: input-prefix
+      VALUE: ${VALUE}
+- runFlow: tap-save.yaml
+- runFlow:
+    file: assert-field-error.yaml
+    env:
+      FIELD_ID: input-prefix
+      MESSAGE: "使用できない文字が含まれています。先頭と末尾の「/」は不要です"
+- assertNotVisible: "設定を保存しました"

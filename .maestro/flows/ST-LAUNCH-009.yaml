@@ -1,0 +1,35 @@
+appId: com.snapsort
+name: ST-LAUNCH-009 カメラタブは「準備中」の画面で、操作しても落ちない
+tags:
+  - system
+  - launch
+---
+# 事前準備なし（写真不要）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+
+- tapOn:
+    id: tab-camera
+- extendedWaitUntil:
+    visible:
+      id: camera-screen
+    timeout: 10000
+- assertVisible: "カメラは準備中です"
+- assertVisible: "撮影した写真を対象フォルダに保存する機能は、次のバージョンで追加します。"
+# カメラの権限を求める画面・撮影操作は出ない
+- assertNotVisible: ".*(カメラの権限|take pictures|record video|撮影ボタン).*"
+
+# ホーム → 設定 → カメラの順に押して戻っても終了しない
+- tapOn:
+    id: tab-home
+- assertVisible:
+    id: home-folder-name
+- tapOn:
+    id: tab-settings
+- assertVisible:
+    id: folder-name
+- tapOn:
+    id: tab-camera
+- assertVisible: "カメラは準備中です"
+- takeScreenshot: ST-LAUNCH-009_END

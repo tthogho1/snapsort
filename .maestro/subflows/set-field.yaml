@@ -1,0 +1,16 @@
+appId: com.snapsort
+---
+# 設定画面の入力欄を VALUE に置き換える。入力: FIELD_ID（input-region 等）、VALUE。
+# eraseText は「カーソルより前」を消す。長い値（ID プール ID）はタップ位置が途中になり得るため、
+# タップ→消去を 2 回行って、残りがあっても確実に空にする。
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: ${FIELD_ID}
+- tapOn:
+    id: ${FIELD_ID}
+- eraseText: 100
+- tapOn:
+    id: ${FIELD_ID}
+- eraseText: 100
+- inputText: ${VALUE}

@@ -1,0 +1,39 @@
+appId: com.snapsort
+name: ST-BATCH-021 通知を許可しなくても処理が最後まで進む
+tags:
+  - system
+  - batch
+  - aws
+  - permission
+---
+# 事前準備: scripts/prepare-case.sh ST-BATCH-021（3 枚）。Android 13 以上のエミュレータ。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。後始末: S3 の削除（scripts/s3-cleanup.sh）。
+# 通知の権限は「未設定」で起動する。拒否後の「処理中です」「進捗」は 3 枚だと一瞬のため、
+# 最後まで進んで結果が出ること（と、拒否を理由とするエラーが出ないこと）で確認する。
+- launchApp:
+    clearState: true
+    permissions:
+      all: unset
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow:
+    file: ../subflows/configure-valid.yaml
+    env:
+      FOLDER_NAME: snapsort-test
+
+# 手順 1-2: 許可画面で「許可しない」
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "Don.t allow|許可しない"
+    timeout: 30000
+- tapOn: "Don.t allow|許可しない"
+
+# 手順 3: ホームに戻り、処理が最後まで進む
+- extendedWaitUntil:
+    visible: "完了しました。送信 3 件（うち unknown 1 件）、失敗 0 件"
+    timeout: 180000
+- assertNotVisible:
+    id: toast
+- assertNotVisible: ".*(予期しないエラー|通知).*"
+- runFlow: ../subflows/assert-start-ready.yaml
+- takeScreenshot: ST-BATCH-021_END

@@ -1,0 +1,77 @@
+appId: com.snapsort
+name: ST-SET-001 初回起動で設定がないとき、案内が出て「処理を開始」が押せない
+tags:
+  - system
+  - settings
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-001（端末のフォルダ作成）。写真は不要。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+
+# 手順 2: 「対象フォルダ」の下が「未設定」。黄色い案内と「設定を開く」。「処理を開始」は押せない
+- assertVisible:
+    id: home-folder-name
+    text: "未設定"
+- assertVisible:
+    id: setup-banner
+- assertVisible: "対象フォルダと S3 の設定を行ってください"
+- assertVisible:
+    id: setup-banner-action
+- assertVisible: "設定を開く"
+- assertVisible:
+    id: start-button
+    enabled: false
+
+# 手順 3: 押しても何も起きない。進捗や結果の欄は出ない
+- tapOn:
+    id: start-button
+- assertNotVisible:
+    id: progress-panel
+- assertNotVisible:
+    id: last-run
+- assertNotVisible:
+    id: toast
+
+# 手順 4: 設定画面が 1 秒以内に開く（エミュレータでは参考値。超過時は実機で再確認）
+- tapOn:
+    id: tab-settings
+- evalScript: ${output.t1 = Date.now()}
+- extendedWaitUntil:
+    visible:
+      id: folder-name
+    timeout: 1000
+- evalScript: ${console.log('ST-SET-001 settings elapsedMs=' + (Date.now() - output.t1))}
+- assertVisible:
+    id: folder-name
+    text: "未設定"
+# 4 つの入力欄は空（Maestro は空欄のとき薄い例文＝hint を text として返す）
+- assertVisible:
+    id: input-region
+    text: "ap-northeast-1"
+- assertVisible:
+    id: input-bucket
+    text: "snapsort-photos"
+- assertVisible:
+    id: input-prefix
+    text: "snapsort"
+- assertVisible:
+    id: input-pool
+    text: "ap-northeast-1:xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+# しきい値の初期値、接続テストは押せず案内あり
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: threshold-value
+- assertVisible:
+    id: threshold-value
+    text: "0.50"
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: test-button
+- assertVisible:
+    id: test-button
+    enabled: false
+- assertVisible: "接続テストは、保存した設定で行います"
+- takeScreenshot: ST-SET-001_END

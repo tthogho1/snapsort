@@ -1,0 +1,20 @@
+appId: com.snapsort
+name: ST-BATCH-006 フォルダ直下の写真だけが対象で、サブフォルダ・画像でないファイルは対象外
+tags:
+  - system
+  - batch
+  - aws
+---
+# 事前準備: scripts/prepare-case.sh ST-BATCH-006
+#   （snapsort-test 直下に bus.jpg / people.jpg / plain.png / memo.txt、sub/ に写真 1 枚）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。後始末（S3 の削除）は scripts/s3-cleanup.sh。
+- runFlow: ../subflows/setup-batch.yaml
+- tapOn:
+    id: start-button
+# サブフォルダの写真と memo.txt は数えられず、失敗にもならない
+- extendedWaitUntil:
+    visible: "完了しました。送信 3 件（うち unknown 1 件）、失敗 0 件"
+    timeout: 180000
+- assertNotVisible: "失敗した写真は、次回の処理で再送します"
+- runFlow: ../subflows/assert-start-ready.yaml
+- takeScreenshot: ST-BATCH-006_END

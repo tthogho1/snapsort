@@ -1,0 +1,68 @@
+appId: com.snapsort
+name: ST-SET-013 保存前・変更中は「接続テスト」が押せず、案内が出る
+tags:
+  - system
+  - settings
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-013（Pictures/snapsort-test を作る）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+# 前提: 設定を保存済み（ST-SET-011 の後の状態）
+- runFlow:
+    file: ../subflows/configure-valid.yaml
+    env:
+      FOLDER_NAME: snapsort-test
+- runFlow: ../subflows/goto-settings.yaml
+
+# 手順 1: 押せる状態で、案内文は出ていない
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: test-button
+- assertVisible:
+    id: test-button
+    enabled: true
+- assertNotVisible: "接続テストは、保存した設定で行います"
+
+# 手順 2: バケット名の末尾に 1 文字（保存済みの値 + "x" に置き換えて入力）
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-bucket
+      VALUE: ${BUCKET}x
+
+# 手順 3: 押せず、案内が出る
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: test-button
+- assertVisible:
+    id: test-button
+    enabled: false
+- assertVisible: "接続テストは、保存した設定で行います"
+- tapOn:
+    id: test-button
+- assertNotVisible: "確認しています…"
+- assertNotVisible: "接続できました"
+
+# 手順 4-5: 元に戻して保存 → 保存の通知、接続テストが再び押せる、案内は消える
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-bucket
+      VALUE: ${BUCKET}
+- runFlow: ../subflows/tap-save.yaml
+- extendedWaitUntil:
+    visible: "設定を保存しました"
+    timeout: 10000
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: test-button
+- assertVisible:
+    id: test-button
+    enabled: true
+- assertNotVisible: "接続テストは、保存した設定で行います"
+- takeScreenshot: ST-SET-013_END

@@ -1,0 +1,88 @@
+appId: com.snapsort
+name: ST-BATCH-018 実行中に画面操作でき、別画面・別アプリへ移って戻っても進捗が続く
+tags:
+  - system
+  - batch
+  - aws
+---
+# 事前準備: scripts/prepare-case.sh ST-BATCH-018（snapsort-test に 60 枚）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。後始末: S3 の削除（scripts/s3-cleanup.sh）。
+# 裏に回す時間（10 秒）は固定待ちを使えないため、画面の落ち着きを待つ最小限にしている。
+# 「n が離れる前より進んでいる」は、戻った直後の n が離れる前の n 以上であること（または完了済み）で確認する。
+# 「タブ切り替えが 1 秒以内」は各タブ要素の表示待ち 1 秒で確認する。
+- runFlow: ../subflows/setup-batch.yaml
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible:
+      id: progress-text
+      text: "写真を分類しています（([1-9]|[1-5][0-9]) / 60）"
+    timeout: 120000
+
+# 手順 2: カメラ → 設定 → ホーム。固まらない
+- tapOn:
+    id: tab-camera
+- extendedWaitUntil:
+    visible: "カメラは準備中です"
+    timeout: 1000
+- tapOn:
+    id: tab-settings
+# 期待結果: 1 秒以内に設定画面へ切り替わる（画面そのものの表示で判定）
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 1000
+# スクロール位置が残る場合があるため、先頭の対象フォルダ欄が見えるまで上へ（切り替え時間とは別に確認）
+- scrollUntilVisible:
+    element:
+      id: folder-name
+    direction: UP
+    timeout: 10000
+- tapOn:
+    id: tab-home
+- extendedWaitUntil:
+    visible:
+      id: home-folder-name
+    timeout: 1000
+
+# 手順 3: 離れる前の n を控える（完了済みなら控えない）
+- runFlow:
+    when:
+      visible:
+        id: progress-text
+    commands:
+      - copyTextFrom:
+          id: progress-text
+      - evalScript: ${output.nBefore = parseInt(maestro.copiedText.match(/（(\d+) \//)[1])}
+- pressKey: home
+- waitForAnimationToEnd:
+    timeout: 3000
+
+# 手順 4: 戻る。n は離れる前以上。実行中なら「処理中です」のまま押せない
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: start-button
+    timeout: 15000
+- runFlow:
+    when:
+      visible:
+        id: progress-text
+    commands:
+      - copyTextFrom:
+          id: progress-text
+      - assertTrue: ${parseInt(maestro.copiedText.match(/（(\d+) \//)[1]) >= output.nBefore}
+      - assertVisible: "処理中です"
+      - assertVisible:
+          id: start-button
+          enabled: false
+
+# 手順 5: 終了まで待つ
+- extendedWaitUntil:
+    visible: "完了しました。送信 60 件（うち unknown 20 件）、失敗 0 件"
+    timeout: 600000
+- assertVisible:
+    id: tab-home
+    selected: true
+- takeScreenshot: ST-BATCH-018_END

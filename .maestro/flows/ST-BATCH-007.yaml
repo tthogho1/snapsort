@@ -1,0 +1,27 @@
+appId: com.snapsort
+name: ST-BATCH-007 破損した画像があっても、ほかの写真の処理は続き、失敗に数える
+tags:
+  - system
+  - batch
+  - aws
+---
+# 事前準備: scripts/prepare-case.sh ST-BATCH-007（snapsort-test に 3 枚 + 破損画像 broken.jpg）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。後始末: S3 の削除（scripts/s3-cleanup.sh）。
+#   broken.jpg は次の prepare-case.sh がフォルダごと作り直すので端末側の削除は不要。
+- runFlow: ../subflows/setup-batch.yaml
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "完了しました。送信 3 件（うち unknown 1 件）、失敗 1 件"
+    timeout: 180000
+- assertVisible: "失敗した写真は、次回の処理で再送します"
+# アプリは終了せず、エラーのトーストも出ない
+- assertVisible:
+    id: tab-home
+    selected: true
+- assertNotVisible:
+    id: toast
+- assertVisible:
+    id: start-button
+    enabled: true
+- takeScreenshot: ST-BATCH-007_END

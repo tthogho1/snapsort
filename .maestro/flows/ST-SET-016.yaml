@@ -1,0 +1,52 @@
+appId: com.snapsort
+name: ST-SET-016 機内モードでは接続テストが失敗し案内が出る。戻すと成功する
+tags:
+  - system
+  - settings
+  - aws
+  - airplane
+# 途中で失敗しても機内モードを必ず元へ戻す
+onFlowComplete:
+  - setAirplaneMode: disabled
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-016（Pictures/snapsort-test を作る）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。
+# 設定の保存はオンラインのうちに済ませ、機内モード中はアプリを再起動しない（Metro に届かなくなるのを避ける）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow:
+    file: ../subflows/configure-valid.yaml
+    env:
+      FOLDER_NAME: snapsort-test
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: test-button
+
+# 手順 1-2: 機内モードで接続テスト → 赤い案内、アプリは終了しない
+- setAirplaneMode: enabled
+- tapOn:
+    id: test-button
+- extendedWaitUntil:
+    visible: "接続できませんでした。リージョンと ID プール ID を確認してください"
+    timeout: 90000
+- assertVisible:
+    id: test-button
+- takeScreenshot: ST-SET-016_OFFLINE
+- extendedWaitUntil:
+    notVisible: "接続できませんでした。リージョンと ID プール ID を確認してください"
+    timeout: 10000
+
+# 手順 3-4: 機内モード解除 → 通信が戻るまで押し直して、「接続できました」
+- setAirplaneMode: disabled
+- retry:
+    maxRetries: 4
+    commands:
+      - tapOn:
+          id: test-button
+      - extendedWaitUntil:
+          visible: "接続できました"
+          timeout: 20000
+- takeScreenshot: ST-SET-016_END

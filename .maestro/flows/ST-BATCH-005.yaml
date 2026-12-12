@@ -1,0 +1,54 @@
+appId: com.snapsort
+name: ST-BATCH-005 処理中に進捗・件数・中断ボタンが表示され、完了後に消える
+tags:
+  - system
+  - batch
+  - aws
+---
+# 事前準備: scripts/prepare-case.sh ST-BATCH-005（snapsort-test に 60 枚。bus / person / plain を 20 枚ずつ）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。後始末（S3 の削除）は scripts/s3-cleanup.sh。
+# 進み具合のバー（横棒）は testID が無く要素として読めないため、「progress-panel の表示」と
+# 「n / 60 の数字の増加」で代替する。
+- runFlow: ../subflows/setup-batch.yaml
+- tapOn:
+    id: start-button
+
+# 処理中の表示: 進捗の枠、「写真を分類しています（n / 60）」、3 つの件数、「中断」、「処理中です」
+- extendedWaitUntil:
+    visible:
+      id: progress-panel
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: progress-text
+      text: "写真を分類しています（([1-9]|[1-5][0-9]) / 60）"
+    timeout: 120000
+- assertVisible:
+    id: count-uploaded
+- assertVisible:
+    id: count-unknown
+- assertVisible:
+    id: count-failed
+- assertVisible: "送信"
+- assertVisible: "うち unknown"
+- assertVisible: "失敗"
+- assertVisible:
+    id: cancel-button
+- assertVisible: "中断"
+- assertVisible: "処理中です"
+- assertVisible:
+    id: start-button
+    enabled: false
+# 「送信」の件数が増えていく（0 のままではない）
+- extendedWaitUntil:
+    visible:
+      id: count-uploaded
+      text: "[1-9][0-9]*"
+    timeout: 120000
+
+# 終了後: 進捗の枠と「中断」が消え、前回の結果に完了の文言
+- extendedWaitUntil:
+    visible: "完了しました。送信 60 件（うち unknown 20 件）、失敗 0 件"
+    timeout: 600000
+- runFlow: ../subflows/assert-start-ready.yaml
+- takeScreenshot: ST-BATCH-005_END

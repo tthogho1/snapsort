@@ -1,0 +1,10 @@
+appId: com.snapsort
+---
+# 入力欄の下にエラー文言が出ていることを確認する。入力: FIELD_ID（input-region 等）、MESSAGE。
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: ${FIELD_ID}
+- assertVisible:
+    id: ${FIELD_ID}-error
+    text: ${MESSAGE}

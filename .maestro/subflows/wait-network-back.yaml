@@ -1,0 +1,18 @@
+appId: com.snapsort
+---
+# 機内モード解除後、通信が戻るのを「接続テストが成功するまで」で待つ（固定待ちの代わり）。
+# 前提: 設定は保存済み（接続テストが押せる）。終了後はホーム画面。
+- runFlow: goto-settings.yaml
+- retry:
+    maxRetries: 4
+    commands:
+      - runFlow:
+          file: scroll-to.yaml
+          env:
+            TARGET_ID: test-button
+      - tapOn:
+          id: test-button
+      - extendedWaitUntil:
+          visible: "接続できました"
+          timeout: 20000
+- runFlow: goto-home.yaml

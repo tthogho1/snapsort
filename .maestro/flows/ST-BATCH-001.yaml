@@ -1,0 +1,21 @@
+appId: com.snapsort
+name: ST-BATCH-001 3 枚の写真を一括処理すると、完了の結果が表示される
+tags:
+  - system
+  - batch
+  - aws
+---
+# 事前準備: scripts/prepare-case.sh ST-BATCH-001（snapsort-test に bus.jpg / people.jpg / plain.png の 3 枚）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。S3 の確認と後始末は手動（ST-BATCH-002〜004、scripts/s3-cleanup.sh）。
+# 開始直後の「処理中です／開始しています…」は 3 枚だと一瞬で終わり読み取りが競合するため、
+# 進捗の途中状態は件数の多い ST-BATCH-005 で確認する。
+- runFlow: ../subflows/setup-batch.yaml
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "完了しました。送信 3 件（うち unknown 1 件）、失敗 0 件"
+    timeout: 180000
+- assertVisible: "前回の結果（\\d{2}/\\d{2} \\d{2}:\\d{2} 開始）"
+- assertNotVisible: "失敗した写真は、次回の処理で再送します"
+- runFlow: ../subflows/assert-start-ready.yaml
+- takeScreenshot: ST-BATCH-001_END

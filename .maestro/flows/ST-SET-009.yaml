@@ -1,0 +1,47 @@
+appId: com.snapsort
+name: ST-SET-009 ID プール ID のリージョンが AWS リージョンと違うとエラーが出る
+tags:
+  - system
+  - settings
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-009（Pictures/snapsort-test を作る）。
+# 入力値は仕様書の例（実在しない値）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow:
+    file: ../subflows/pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-region
+      VALUE: "us-east-1"
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-bucket
+      VALUE: "snapsort-photos"
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-prefix
+      VALUE: "snapsort"
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-pool
+      VALUE: "ap-northeast-1:00000000-0000-0000-0000-000000000000"
+- runFlow: ../subflows/tap-save.yaml
+
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-pool
+      MESSAGE: "ID プールのリージョンが、AWS リージョンと一致しません"
+- assertNotVisible: "ID プール ID の形式が正しくありません"
+- assertNotVisible: "設定を保存しました"
+- takeScreenshot: ST-SET-009_END

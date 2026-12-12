@@ -1,0 +1,13 @@
+appId: com.snapsort
+---
+# 一括処理が終わり、ホーム画面が「再び処理を開始できる」状態に戻っていることを確認する。
+- assertVisible: "処理を開始"
+- assertVisible:
+    id: start-button
+    enabled: true
+- assertNotVisible:
+    id: progress-panel
+- assertNotVisible:
+    id: cancel-button
+- assertNotVisible:
+    id: toast

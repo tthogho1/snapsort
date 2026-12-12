@@ -1,0 +1,86 @@
+appId: com.snapsort
+name: ST-SET-011 正しい値を入力して保存でき、ホーム画面で「処理を開始」が押せるようになる
+tags:
+  - system
+  - settings
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-011（Pictures/snapsort-test を作る）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。
+# 手順 4 の間のボタン表示「保存しています…」は保存が速く、読み取りが競合するため自動では確認しない。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow:
+    file: ../subflows/pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-region
+      VALUE: ${REGION}
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-bucket
+      VALUE: ${BUCKET}
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-prefix
+      VALUE: ${BASE_PREFIX}
+- runFlow:
+    file: ../subflows/set-field.yaml
+    env:
+      FIELD_ID: input-pool
+      VALUE: ${POOL_ID}
+
+# 手順 4: 保存 → 「設定を保存しました」、数秒で消える。ボタンは「保存」に戻る。エラーなし
+- runFlow: ../subflows/tap-save.yaml
+- extendedWaitUntil:
+    visible: "設定を保存しました"
+    timeout: 10000
+- extendedWaitUntil:
+    notVisible: "設定を保存しました"
+    timeout: 10000
+- assertVisible: "保存"
+- assertNotVisible: "保存しています…"
+- runFlow:
+    file: ../subflows/assert-no-field-error.yaml
+    env:
+      FIELD_ID: input-region
+- runFlow:
+    file: ../subflows/assert-no-field-error.yaml
+    env:
+      FIELD_ID: input-bucket
+- runFlow:
+    file: ../subflows/assert-no-field-error.yaml
+    env:
+      FIELD_ID: input-prefix
+- runFlow:
+    file: ../subflows/assert-no-field-error.yaml
+    env:
+      FIELD_ID: input-pool
+# 「接続テストは、保存した設定で行います」が消え、接続テストが押せる
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: test-button
+- assertNotVisible: "接続テストは、保存した設定で行います"
+- assertVisible:
+    id: test-button
+    enabled: true
+
+# 手順 5: ホーム画面。案内が消え、対象フォルダ名が出て、「処理を開始」が押せる
+- runFlow: ../subflows/goto-home.yaml
+- assertNotVisible:
+    id: setup-banner
+- assertVisible:
+    id: home-folder-name
+    text: "snapsort-test"
+- assertVisible:
+    id: start-button
+    enabled: true
+- takeScreenshot: ST-SET-011_END

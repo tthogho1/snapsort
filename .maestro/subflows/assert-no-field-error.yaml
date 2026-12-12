@@ -1,0 +1,10 @@
+appId: com.snapsort
+---
+# 入力欄の下にエラーが出ていないことを確認する。入力: FIELD_ID。
+# 画面外の要素は「見えない」扱いで素通りしてしまうため、欄を画面中央に出してから確認する。
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: ${FIELD_ID}
+- assertNotVisible:
+    id: ${FIELD_ID}-error

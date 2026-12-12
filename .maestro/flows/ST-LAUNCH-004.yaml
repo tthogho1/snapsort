@@ -1,20 +1,41 @@
 appId: com.snapsort
-name: ST-LAUNCH-004 別のアプリへ切り替えて戻っても表示が保たれる
+name: ST-LAUNCH-004 別のアプリへ切り替えて戻っても画面とモデル情報が保たれる
 tags:
   - system
+  - launch
 ---
+# 事前準備なし（写真不要）。
 - launchApp:
     clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+# 前提: 「設定」タブを開いている
+- runFlow: ../subflows/goto-settings.yaml
 - runFlow: ../subflows/assert-model-info.yaml
 
 # ホームボタンで裏に回す
 - pressKey: home
-# 数秒待つ（固定 sleep の代わりに animation 待ちの上限 3 秒を使う）
 - waitForAnimationToEnd:
     timeout: 3000
 # 「最近使ったアプリから戻る」の代替: プロセスを止めずに前面へ戻す（stopApp: false）
 - launchApp:
     stopApp: false
 
+# 戻ったあとも設定画面のまま、モデル情報が表示されている。真っ白・エラーにならない
+# 戻った直後はスクロール位置が残っていることがあるので、先頭が見えるまで上へ
+- scrollUntilVisible:
+    element:
+      id: folder-name
+    direction: UP
+    timeout: 15000
+- assertVisible:
+    id: tab-settings
+    selected: true
 - runFlow: ../subflows/assert-model-info.yaml
+- assertNotVisible: ".*(エラー|取得できませんでした).*"
+
+# 操作に反応する（タブを切り替えられる）
+- tapOn:
+    id: tab-home
+- assertVisible:
+    id: home-folder-name
 - takeScreenshot: ST-LAUNCH-004_END

@@ -1,0 +1,38 @@
+appId: com.snapsort
+name: ST-BATCH-015 実行中に「中断」を押すと、その時点までの結果が表示される
+tags:
+  - system
+  - batch
+  - aws
+---
+# 事前準備: scripts/prepare-case.sh ST-BATCH-015（snapsort-test に 60 枚）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。後始末: S3 の削除（scripts/s3-cleanup.sh）。
+# 注意: 手順 3 の「中断しています…」は、現在の 1 枚が終わるまでの短い間だけ出る。読み取りが競合すると
+# 失敗し得る（T として再実行・待ち方の調整対象）。
+- runFlow: ../subflows/setup-batch.yaml
+- tapOn:
+    id: start-button
+
+# 手順 2: n が 5 を超えたところで「中断」
+- extendedWaitUntil:
+    visible:
+      id: progress-text
+      text: "写真を分類しています（([6-9]|[1-5][0-9]) / 60）"
+    timeout: 180000
+- tapOn:
+    id: cancel-button
+
+# 手順 3: 「中断しています…」になり押せなくなる
+# リリースビルドでは中断が数百 ms で終わり、この一時表示が読み取り前に消える（競合）。
+# 一時表示の確認は非ブロッキング（optional）にし、最終結果の確認は下で厳密に行う。
+- assertVisible:
+    text: "中断しています…"
+    optional: true
+
+# 手順 4-5: 止まるのを待つ → 「中断しました。送信 n 件、失敗 0 件」（n は 60 未満）
+- extendedWaitUntil:
+    visible: "中断しました。送信 ([0-9]|[1-5][0-9]) 件、失敗 0 件"
+    timeout: 180000
+- assertNotVisible: "完了しました.*"
+- runFlow: ../subflows/assert-start-ready.yaml
+- takeScreenshot: ST-BATCH-015_END

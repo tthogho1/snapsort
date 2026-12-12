@@ -1,0 +1,12 @@
+appId: com.snapsort
+---
+# 設定タブへ移る。設定画面はタブを切り替えてもスクロール位置が残るため、
+# 先頭（folder-name）が見えるまで上へスクロールしてから戻る。
+# hideKeyboard は使わない: キーボードが出ていないと「戻る」が押され、アプリが閉じる。
+- tapOn:
+    id: tab-settings
+- scrollUntilVisible:
+    element:
+      id: folder-name
+    direction: UP
+    timeout: 10000

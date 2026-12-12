@@ -1,0 +1,70 @@
+appId: com.snapsort
+name: ST-SET-006 何も入力せず保存すると、未入力の項目ごとにエラーが出る
+tags:
+  - system
+  - settings
+---
+# 事前準備: scripts/prepare-case.sh ST-SET-006。写真は不要。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow: ../subflows/goto-settings.yaml
+
+# 手順 1: 何も入力せず、フォルダも選ばずに保存
+- runFlow: ../subflows/tap-save.yaml
+
+# 手順 2: 4 欄に「入力してください」、フォルダ欄に「対象フォルダを選択してください」
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-region
+      MESSAGE: "入力してください"
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-bucket
+      MESSAGE: "入力してください"
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-prefix
+      MESSAGE: "入力してください"
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-pool
+      MESSAGE: "入力してください"
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: folder-name
+- assertVisible:
+    id: folder-error
+    text: "対象フォルダを選択してください"
+- assertNotVisible: "設定を保存しました"
+
+# 手順 3-4: 「AWS リージョン」に 1 文字 → その欄のエラーだけ消える
+- tapOn:
+    id: input-region
+- inputText: "a"
+- assertNotVisible:
+    id: input-region-error
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-bucket
+      MESSAGE: "入力してください"
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-pool
+      MESSAGE: "入力してください"
+
+# ホーム画面では設定不足の案内がそのまま
+- runFlow: ../subflows/goto-home.yaml
+- assertVisible:
+    id: setup-banner
+- assertVisible:
+    id: start-button
+    enabled: false
+- takeScreenshot: ST-SET-006_END

@@ -1,0 +1,42 @@
+appId: com.snapsort
+name: ST-BATCH-012 通信を戻して再実行すると、失敗した写真が送信される
+tags:
+  - system
+  - batch
+  - aws
+  - airplane
+# 途中で失敗しても機内モードを必ず元へ戻す
+onFlowComplete:
+  - setAirplaneMode: disabled
+---
+# 事前準備: scripts/prepare-case.sh ST-BATCH-012（3 枚）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。後始末: S3 の削除（scripts/s3-cleanup.sh）。
+# 前提（ST-BATCH-011 の直後の状態）はこのフロー内で作る。
+- runFlow: ../subflows/setup-batch.yaml
+- setAirplaneMode: enabled
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "完了しました。送信 0 件（うち unknown 0 件）、失敗 3 件"
+    timeout: 600000
+
+# 手順 1: 機内モード解除。通信が戻るのは接続テストの成功で待つ
+- setAirplaneMode: disabled
+- runFlow: ../subflows/wait-network-back.yaml
+
+# 手順 2-3: 再実行 → 3 件とも送信される
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "完了しました。送信 3 件（うち unknown 1 件）、失敗 0 件"
+    timeout: 180000
+- assertNotVisible: "失敗した写真は、次回の処理で再送します"
+- runFlow: ../subflows/assert-start-ready.yaml
+
+# 続けてもう一度 → 「未処理の写真はありませんでした」
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "未処理の写真はありませんでした"
+    timeout: 120000
+- takeScreenshot: ST-BATCH-012_END
