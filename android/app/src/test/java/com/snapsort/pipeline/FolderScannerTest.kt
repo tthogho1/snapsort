@@ -190,4 +190,50 @@ class FolderScannerTest {
         assertEquals(1, out.size, "UT-SCAN-012")
         assertNull(out.single().sizeBytes, "UT-SCAN-012")
     }
+
+    @Test
+    fun `UT-SCAN-013 0 バイトのファイルは対象から除く`() {
+        val empties =
+            listOf(
+                doc("1", "empty.jpg", "image/jpeg", size = 0L),
+                doc("2", "empty.png", "image/png", size = 0L),
+                doc("3", "empty.heic", "image/heic", size = 0L),
+            )
+        for (file in empties) {
+            assertTrue(FolderScanner.select(listOf(file), 35).isEmpty(), "UT-SCAN-013 ${file.displayName}")
+        }
+        assertTrue(FolderScanner.select(empties, 35).isEmpty(), "UT-SCAN-013 all")
+    }
+
+    @Test
+    fun `UT-SCAN-014 サイズが 1 バイト以上なら残し、サイズ不明（null）も残す`() {
+        val files =
+            listOf(
+                doc("1", "a.jpg", size = 0L),
+                doc("2", "b.jpg", size = 1L),
+                doc("3", "c.jpg", size = Long.MAX_VALUE),
+                doc("4", "d.jpg", size = null),
+                doc("5", "e.jpg", size = 0L),
+            )
+        val out = FolderScanner.select(files, 35)
+        assertEquals(listOf("b.jpg", "c.jpg", "d.jpg"), names(out), "UT-SCAN-014")
+        assertNull(out.last().sizeBytes, "UT-SCAN-014 null stays null")
+    }
+
+    @Test
+    fun `UT-SCAN-015 0 バイトの除外と MIME の絞り込み・並べ替えを同時に行う`() {
+        val saf = mockk<SafFolderAccess>()
+        val tree = mockk<Uri>()
+        every { saf.listChildren(tree) } returns
+            listOf(
+                doc("d1", "SNAP_20261207_140510.jpg", "image/jpeg", size = 0L),
+                doc("d2", "SNAP_20261207_140509.jpg", "image/jpeg", size = 2048L),
+                doc("d3", "memo.txt", "text/plain", size = 10L),
+                doc("d4", "a.heic", "image/heic", size = 100L),
+                doc("d5", "IMG_1.png", "image/png", size = null),
+            )
+        val out = FolderScanner(saf, sdkInt = 27).scan(tree)
+        assertEquals(listOf("IMG_1.png", "SNAP_20261207_140509.jpg"), names(out), "UT-SCAN-015")
+        verify(exactly = 1) { saf.listChildren(tree) }
+    }
 }

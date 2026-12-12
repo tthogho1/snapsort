@@ -5,6 +5,8 @@ import androidx.work.WorkManager
 import com.snapsort.BuildConfig
 import com.snapsort.batch.BatchRunner
 import com.snapsort.batch.BatchScheduler
+import com.snapsort.camera.CaptureFileNamer
+import com.snapsort.camera.PhotoCapturer
 import com.snapsort.data.AppDatabase
 import com.snapsort.data.SettingsRepository
 import com.snapsort.data.settingsDataStore
@@ -63,6 +65,11 @@ object ServiceLocator {
     private val safPhotoSource: SafPhotoSource by lazy {
         val saf = SafFolderAccess(context.contentResolver)
         SafPhotoSource(saf, ImageLoader(context.contentResolver), FolderScanner(saf))
+    }
+
+    /** Saves camera captures into the target folder (detailed-design 1-6). */
+    val photoCapturer: PhotoCapturer by lazy {
+        PhotoCapturer(settings, SafFolderAccess(context.contentResolver), CaptureFileNamer(clock), logger)
     }
 
     val scheduler: BatchScheduler by lazy {

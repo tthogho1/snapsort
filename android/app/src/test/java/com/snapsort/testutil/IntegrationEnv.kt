@@ -17,6 +17,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.snapsort.batch.BatchRunner
 import com.snapsort.batch.BatchScheduler
 import com.snapsort.batch.BatchWorker
+import com.snapsort.batch.FolderGateway
 import com.snapsort.common.ServiceLocator
 import com.snapsort.data.AppDatabase
 import com.snapsort.data.BatchRunEntity
@@ -103,6 +104,9 @@ class IntegrationEnv(
     val source = IntegrationSource()
     val classifier = ScriptedClassifier(source)
     val folders = FakeFolders()
+
+    /** When set, the batch runner uses this instead of [folders] (e.g. a real FolderScanner over a test provider). */
+    @Volatile var foldersOverride: FolderGateway? = null
     val sleeps = CopyOnWriteArrayList<Duration>()
 
     @Volatile var online = true
@@ -155,7 +159,12 @@ class IntegrationEnv(
             runs = db.batchRunDao(),
             photos = db.photoRecordDao(),
             settings = settings,
-            folders = folders,
+            folders =
+                object : FolderGateway {
+                    override fun hasPermission(treeUri: String) = (foldersOverride ?: folders).hasPermission(treeUri)
+
+                    override fun scan(treeUri: String) = (foldersOverride ?: folders).scan(treeUri)
+                },
             newClassifier = {
                 modelError?.let { throw it }
                 newClassifierCalls.incrementAndGet()

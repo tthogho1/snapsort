@@ -1,0 +1,10 @@
+appId: com.snapsort
+---
+# 端末のカメラ許可画面で「許可しない」を押す（Android では 2 回目の拒否で「今後表示しない」扱いになる）。
+- extendedWaitUntil:
+    visible: ".*(take pictures|写真(と|や)動画).*"
+    timeout: 15000
+- tapOn: "Don.t allow|許可しない"
+- extendedWaitUntil:
+    notVisible: ".*(take pictures|写真(と|や)動画).*"
+    timeout: 10000

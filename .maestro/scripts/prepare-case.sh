@@ -15,6 +15,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 case "$case_id" in
   ST-LAUNCH-*|IT-MI-*) dataset=empty ;;   # 写真は使わない
   ST-SET-*)            dataset=empty ;;   # フォルダだけあればよい（送信しない）
+  ST-CAM-011)          dataset=sixty ;;   # 60 枚の複製写真（一括処理中の撮影）
+  ST-CAM-*)            dataset=empty ;;   # 空のフォルダ（撮影した写真だけが入る）
   ST-BATCH-005|ST-BATCH-015|ST-BATCH-017|ST-BATCH-018) dataset=sixty ;;
   ST-BATCH-006)        dataset=tree ;;
   ST-BATCH-007)        dataset=broken ;;

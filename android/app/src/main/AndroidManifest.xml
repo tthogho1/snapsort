@@ -1,7 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- detailed-design 4-4. CAMERA is added with the camera-capture feature. No storage permission: SAF only. -->
+    <!-- detailed-design 4-4. No storage permission: SAF only. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- The camera is optional: the app still installs and classifies folders on a device without one. -->
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

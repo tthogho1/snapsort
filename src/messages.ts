@@ -42,7 +42,7 @@ export const completedMessage = (uploaded: number, unknown: number, failed: numb
 export const cancelledMessage = (uploaded: number, failed: number) =>
   `中断しました。送信 ${uploaded} 件、失敗 ${failed} 件`;
 
-/** MSG-020 */
+/** MSG-020: a camera photo was saved to the target folder (classified and sent by the next batch). */
 export const savedPhotoMessage = (fileName: string) =>
   `保存しました（次回の処理で分類・送信します）: ${fileName}`;
 

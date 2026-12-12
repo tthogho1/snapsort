@@ -1,0 +1,47 @@
+appId: com.snapsort
+name: ST-CAM-003 対象フォルダが未設定だと案内が出て、撮影ボタンが押せない
+tags:
+  - system
+  - camera
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-003。カメラの権限は許可済み（Maestro 既定の全許可）。
+# 対象フォルダも S3 設定も入れない（clearState のまま）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+
+- tapOn:
+    id: tab-camera
+- extendedWaitUntil:
+    visible: "撮影するには、設定画面で保存先フォルダを選んでください"
+    timeout: 15000
+- assertVisible:
+    id: camera-folder-banner-action
+    text: "設定を開く"
+# S3 の設定は撮影に不要: 案内は保存先フォルダについてだけ
+- assertNotVisible: ".*(バケット|リージョン|S3).*"
+- assertVisible:
+    id: shutter-button
+    enabled: false
+# 押しても何も起きない
+- tapOn:
+    id: shutter-button
+- assertNotVisible: "保存しています…"
+- assertNotVisible: "保存しました.*"
+- assertNotVisible: "撮影に失敗しました.*"
+- assertVisible:
+    id: camera-screen
+# カメラの準備ができたあとも、フォルダが未設定の間は押せないまま（映像が出るのを待ってから再確認する）
+- extendedWaitUntil:
+    visible:
+      id: camera-preview
+    timeout: 15000
+- assertVisible:
+    id: shutter-button
+    enabled: false
+- tapOn:
+    id: shutter-button
+- assertNotVisible: "保存しています…"
+- assertNotVisible: "保存しました.*"
+- assertNotVisible: "撮影に失敗しました.*"
+- takeScreenshot: ST-CAM-003_END

@@ -20,11 +20,18 @@ tags:
     timeout: 120000
 
 # 手順 2: カメラ → 設定 → ホーム。固まらない
+# カメラの権限は許可済み（Maestro 既定の全許可）なので、許可の画面や権限の案内は出ない。
+# 「カメラ」タブは映像が出るまでの時間を問わず、画面（camera-screen）の切り替えが 1 秒以内であればよい。
+# 映像の 2 秒の目標は ST-CAM-001、撮影は ST-CAM-011 で確認する。
 - tapOn:
     id: tab-camera
 - extendedWaitUntil:
-    visible: "カメラは準備中です"
+    visible:
+      id: camera-screen
     timeout: 1000
+- assertNotVisible: "カメラは準備中です"
+- assertNotVisible: ".*(take pictures|写真(と|や)動画).*"
+- assertNotVisible: "カメラを使用できません.*"
 - tapOn:
     id: tab-settings
 # 期待結果: 1 秒以内に設定画面へ切り替わる（画面そのものの表示で判定）

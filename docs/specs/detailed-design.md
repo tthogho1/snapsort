@@ -221,30 +221,51 @@ sequenceDiagram
 sequenceDiagram
   participant UI as CameraScreen.tsx
   participant V as SnapCameraView
+  participant P as PhotoCapturer
   participant St as SettingsRepository
   participant Saf as SafFolderAccess
   participant CX as CameraX ImageCapture
 
+  V->>CX: bindToLifecycle（active=true）
+  CX-->>V: CameraState = OPEN
+  V-->>UI: onCameraReadyChange(ready=true)（撮影ボタンを押せるようにする）
   UI->>V: takePhoto（コマンド）
-  V->>St: targetFolderUri を取得
-  alt 未設定 or 権限なし
-    V-->>UI: onCaptureResult(ok=false, E_FOLDER_NOT_SET / FOLDER_PERMISSION_LOST)
-  end
-  V->>Saf: createUniqueFile(treeUri, "SNAP_yyyyMMdd_HHmmss", "image/jpeg")
-  Saf-->>V: documentUri（同じ名前があれば _1, _2 … を付ける）
-  V->>Saf: openOutputStream(documentUri)
-  V->>CX: takePicture(OutputFileOptions(outputStream), executor)
-  alt 成功
-    CX-->>V: onImageSaved
-    V-->>UI: onCaptureResult(ok=true, fileName)
-  else 失敗
-    CX-->>V: onError(ImageCaptureException)
-    V->>Saf: delete(documentUri)（作った空のファイルを消す）
+  alt 前の撮影を保存中
     V-->>UI: onCaptureResult(ok=false, E_CAPTURE_FAILED)
+  else カメラが動いていない
+    V-->>UI: onCaptureResult(ok=false, E_CAMERA_UNAVAILABLE)
   end
+  V->>P: capture(writeJpeg)
+  P->>St: targetFolderUri を取得
+  alt 未設定
+    P-->>V: Failed(E_FOLDER_NOT_SET)
+  end
+  P->>Saf: hasPersistedWritePermission(treeUri)（なければ FOLDER_PERMISSION_LOST）
+  P->>Saf: createUniqueFile(treeUri, "SNAP_yyyyMMdd_HHmmss", "jpg", "image/jpeg")（取り消さない）
+  loop 希望の名前・_1・_2 …（最大 100 回）
+    Saf->>Saf: createDocument(希望の名前)
+    Saf->>Saf: 実際の表示名を取得。違えば（同名があり別名にされた）そのファイルを消して次へ
+  end
+  Saf-->>P: CreatedFile(uri, displayName)
+  P->>Saf: openOutputStream(uri)
+  P->>CX: takePicture(OutputFileOptions(outputStream), captureExecutor)
+  alt 成功
+    CX-->>P: onImageSaved
+    P-->>V: Saved(fileName)
+  else 失敗・想定外の例外・取り消し
+    P->>Saf: delete(uri)（作ったファイルを消す。取り消し中でも行う）
+    P-->>V: Failed(E_CAPTURE_FAILED など)
+  end
+  V-->>UI: onCaptureResult(ok, fileName / errorCode)
 ```
 
 - 処理記録は作らない。分類・送信は、次回の一括処理で未処理の写真として行われる。
+- 撮影ボタンは、`onCameraReadyChange(ready=true)` を受けてから押せるようにする。`bindToLifecycle` はカメラが開く前に戻るため、バインドではなく `CameraInfo.getCameraState()` が `OPEN` になったことを準備完了とする（エミュレータなどでカメラが開くまで数秒かかっても、押下が空振りしない）。`OPEN` でなくなったとき、解放したときは `ready=false` を送る（ビューの破棄時は送らない）。監視開始時に LiveData が渡す直前の状態は使わない（再バインド直後は前回の `OPEN` が残っているため）。以後の変化だけで判定する。
+- `takePhoto` 1 回に対して、`onCaptureResult` を必ず 1 回だけ返す。画面は、この結果でだけ「保存しています…」を解除する（結果が来ない場合の保険として 15 秒で解除する）。
+- 同名の確認のためにフォルダを一覧しない（数千枚のフォルダでも、撮影から保存完了まで 2 秒以内にするため）。名前が重なるのは、同じ秒に撮影した場合だけ。
+- ファイルの作成は取り消さない。作成の途中で画面が破棄されても、作ったファイルを確実に消すため。
+- `PhotoCapturer` は、失敗をすべて `Failed` として返す（例外を投げるのは取り消しだけ）。`SnapCameraView` 側にも、想定外の例外で アプリが落ちないための保護を置く。
+- 一括処理と同時に動いた場合: 作成直後の 0 バイトのファイルは、一括処理の対象にしない（`FolderScanner`）。書き込み中（ミリ秒単位）の JPEG を読んだ場合は、読み込みの失敗として記録され、次回の処理で再試行される。
 
 ### 1-7. 設定画面（フォルダ選択・保存・接続テスト）
 
@@ -309,9 +330,10 @@ snapsort/
 │   ├── App.tsx                            # NavigationContainer + RootTabs
 │   ├── navigation/RootTabs.tsx            # 下部タブ（ホーム / カメラ / 設定）
 │   ├── screens/HomeScreen.tsx / CameraScreen.tsx / SettingsScreen.tsx
-│   ├── hooks/useSettings.ts / useBatch.ts / useToast.ts / useCameraPermission.ts
+│   ├── hooks/useSettings.ts / useBatch.ts / useToast.ts / useCameraPermission.ts / useForeground.ts
 │   ├── components/SetupBanner.tsx / ProgressPanel.tsx / LastRunSummary.tsx
-│   │             / FieldInput.tsx / ThresholdSlider.tsx / Toast.tsx / Button.tsx / theme.ts
+│   │             / FieldInput.tsx / ThresholdSlider.tsx / Toast.tsx / Button.tsx
+│   │             / CameraPermissionPrompt.tsx / theme.ts
 │   ├── specs/NativeSnapSort.ts            # TurboModule の Codegen 仕様（正本）
 │   ├── specs/SnapCameraViewNativeComponent.ts  # Fabric の Codegen 仕様（正本）
 │   ├── native/snapSort.ts                 # TurboModule の薄いラッパー（イベント購読を含む）
@@ -329,7 +351,9 @@ snapsort/
 │       │   ├── assets/models/yolo26n.tflite / labels.txt / model.json
 │       │   └── java/com/snapsort/
 │       │       ├── MainApplication.kt / MainActivity.kt
-│       │       ├── bridge/      SnapSortPackage, SnapSortModule, SnapCameraViewManager, SnapCameraView, Mappers
+│       │       ├── bridge/      SnapSortPackage, SnapSortModule, SnapCameraViewManager, SnapCameraView,
+│       │       │                CameraEvents（CaptureResultEvent, CameraErrorEvent）, Mappers
+│       │       ├── camera/      PhotoCapturer（CaptureOutcome）, CaptureFileNamer
 │       │       ├── batch/       BatchScheduler, BatchWorker, BatchRunner（FolderGateway, RunHost）,
 │       │       │                BatchNotifications, BatchStatus, BatchStatusMapper
 │       │       ├── pipeline/    PhotoProcessor（PhotoSource, RunContext）, FolderScanner, SafFolderAccess,
@@ -349,7 +373,7 @@ snapsort/
 ├── .maestro/                              # Maestro フロー
 ├── tools/export_model.py / pyproject.toml # Ultralytics でのモデル書き出し（uv・Python 3.12。開発時のみ使う）
 │                                          # 書き出し後、model.json と実物の形状の一致を検査する
-├── jest.config.js / jest.setup.js         # jest（React Navigation の ESM を変換。safe-area-context のモック等）
+├── jest.config.js / jest.setup.js         # jest（React Navigation の ESM を変換。safe-area-context・SnapCameraView のモック等）
 ├── infra/terraform/                       # AWS 側の構成（S3・Cognito ID プール・ゲストロール・費用アラート）
 └── .github/workflows/android.yml
 ```
@@ -390,8 +414,15 @@ classDiagram
     <<Fabric View>>
     +setActive(active: Boolean)
     +takePhoto()
-    -bindCamera()
-    -unbindCamera()
+    +release()
+    -bind()
+    -unbind()
+  }
+  class PhotoCapturer {
+    +capture(writeJpeg) CaptureOutcome
+  }
+  class CaptureFileNamer {
+    +baseName() String
   }
   class BatchScheduler {
     +enqueue() String
@@ -431,9 +462,12 @@ classDiagram
   }
   class SafFolderAccess {
     +hasPersistedPermission(treeUri) Boolean
-    +createUniqueFile(treeUri, baseName, mime) Uri
+    +hasPersistedWritePermission(treeUri) Boolean
+    +listChildren(treeUri) List~ScannedFile~
+    +createUniqueFile(treeUri, baseName, extension, mime) CreatedFile
     +openInputStream(uri) InputStream
-    +delete(uri)
+    +openOutputStream(uri) OutputStream
+    +delete(uri) Boolean
   }
   class ImageLoader {
     +load(uri, minLongSide) LoadedImage
@@ -496,8 +530,10 @@ classDiagram
   SnapSortModule --> SettingsValidator
   SnapSortModule --> CognitoCredentialsProvider : testConnection
   SnapSortModule --> BatchRunDao
-  SnapCameraView --> SafFolderAccess
-  SnapCameraView --> SettingsRepository
+  SnapCameraView --> PhotoCapturer
+  PhotoCapturer --> SettingsRepository
+  PhotoCapturer --> SafFolderAccess
+  PhotoCapturer --> CaptureFileNamer
   BatchScheduler --> BatchRunDao
   BatchWorker --> BatchRunner
   BatchWorker ..|> RunHost : 実装
@@ -552,9 +588,14 @@ classDiagram
     +hide()
   }
   class useCameraPermission {
-    +state: 'granted'|'denied'|'blocked'|'unknown'
+    +permission: 'checking'|'granted'|'denied'|'blocked'
     +request() Promise~void~
+    +openSettings()
   }
+  class useForeground {
+    +foreground: boolean
+  }
+  class CameraPermissionPrompt
   class snapSort {
     <<native wrapper>>
     +onBatchProgress(cb) Unsubscribe
@@ -567,7 +608,11 @@ classDiagram
   SettingsScreen --> useToast
   HomeScreen --> useSettings
   CameraScreen --> useCameraPermission
+  CameraScreen --> useForeground
+  CameraScreen --> CameraPermissionPrompt
   CameraScreen --> useSettings
+  CameraScreen --> useToast
+  useCameraPermission --> useForeground
   SettingsScreen --> useSettings
   useBatch --> snapSort
   useSettings --> snapSort
@@ -579,15 +624,18 @@ classDiagram
 | --- | --- | --- | --- |
 | SnapSortModule | bridge/ | TurboModule の実装。`Dispatchers.IO` で処理し、Promise で返す。`BatchRunDao.observeLatest()` を購読して進捗イベントを出す（1-1） | BatchScheduler, SettingsRepository, SettingsValidator, CognitoCredentialsProvider, BatchRunDao, Mappers |
 | Mappers | bridge/ | ネイティブの型と JS の型（6-1）の相互変換。日時は端末のオフセット付き ISO 8601、しきい値は小数 2 桁に丸める | — |
-| SnapCameraView / Manager | bridge/ | CameraX の Preview と ImageCapture をバインドし、撮影して SAF に保存する | SafFolderAccess, SettingsRepository |
+| SnapCameraView / Manager | bridge/ | CameraX の Preview と ImageCapture を Activity のライフサイクルへバインド・解放し、`takePhoto` ごとに結果イベントを 1 回送る | PhotoCapturer |
+| CameraEvents | bridge/ | `onCaptureResult`（CaptureResultEvent）・`onCameraError`（CameraErrorEvent）・`onCameraReadyChange`（CameraReadyChangeEvent） | — |
+| PhotoCapturer | camera/ | 撮影 1 枚を対象フォルダに保存する（フォルダ確認 → ファイル作成 → 書き込み → 失敗時は削除）。CameraX には依存せず、JPEG を書き込む関数を受け取る | SettingsRepository, SafFolderAccess, CaptureFileNamer |
+| CaptureFileNamer | camera/ | `SNAP_yyyyMMdd_HHmmss`（端末のタイムゾーン）を作る | Clock |
 | BatchScheduler | batch/ | 一意の作業を登録・取り消す（Mutex で直列化）。enqueue の前に実行記録（QUEUED）を作る。QUEUED のままの取り消しを確定し、起動時に残った実行記録を閉じる（`reconcile`） | WorkManager, BatchRunDao |
 | BatchWorker | batch/ | WorkManager の入口。フォアグラウンド化と通知を行い、`RunHost`（停止の有無・停止の理由・進捗の表示）として `BatchRunner` に渡す | BatchRunner, BatchNotifications |
 | BatchRunner | batch/ | 一括処理の本体（1-2）。WorkManager に依存しない。設定・権限・モデルの確認、スキャン、写真ごとの処理、件数の保存、実行記録の確定 | FolderGateway, PhotoProcessor, PhotoClassifier, BatchRunDao, PhotoRecordDao, SettingsRepository |
 | BatchStatus / BatchStatusMapper | batch/ | 実行の状態（JS へ渡す形の元）と、実行記録・WorkManager の進捗データとの変換 | — |
 | BatchNotifications | batch/ | 通知チャンネル `batch` の作成と、進捗通知の組み立て | — |
 | PhotoProcessor | pipeline/ | 写真 1 枚の処理（1-3） | ImageLoader, YoloClassifier, S3KeyBuilder, S3Uploader, PhotoRecordDao |
-| FolderScanner | pipeline/ | 直下ファイルを列挙して対象 MIME で絞り込み、`display_name` 順に並べる | SafFolderAccess |
-| SafFolderAccess | pipeline/ | SAF 操作（権限確認、ファイル作成、ストリーム、削除）をまとめる | ContentResolver |
+| FolderScanner | pipeline/ | 直下ファイルを列挙して対象 MIME で絞り込み（0 バイトのファイルは除く）、`display_name` 順に並べる | SafFolderAccess |
+| SafFolderAccess | pipeline/ | SAF 操作（読み・書きの権限確認、一覧、同名を避けたファイル作成、ストリーム、削除）をまとめる | ContentResolver |
 | SafPhotoSource | pipeline/ | `PhotoSource`（PhotoProcessor 用）と `FolderGateway`（BatchRunner 用）の SAF 実装 | SafFolderAccess, FolderScanner, ImageLoader |
 | ImageLoader | pipeline/ | 縮小デコード、EXIF 回転、撮影日時の取得 | BitmapFactory / ImageDecoder, ExifInterface |
 | ModelConfig | inference/ | `model.json` のデータクラスと JSON の解析（純粋な Kotlin） | kotlinx.serialization |
@@ -674,7 +722,7 @@ key      = "$prefix/$label'/${time}_${uid}_$name'"
 | --- | --- |
 | TurboModule の関数 | `SnapSortModule` が持つ `CoroutineScope(SupervisorJob() + Dispatchers.IO)` で実行し、Promise で返す。`invalidate()` で取り消す |
 | 一括処理 | `BatchWorker`（CoroutineWorker）。推論は `Dispatchers.Default`、I/O は `Dispatchers.IO` |
-| カメラ撮影 | CameraX の `ImageCapture` に専用の Executor を渡す。結果イベントはメインスレッドから送る |
+| カメラ撮影 | CameraX の `ImageCapture` に専用の Executor（1 スレッド。使わないと 5 秒で自然に終わるため、明示的には止めない。解放後に届く CameraX の結果も受けられる）を渡す。ファイルの作成・書き込み先を開く・閉じる処理は `Dispatchers.IO`。結果イベントはメインスレッドから送る |
 | JS へのイベント送信 | `ReactContext` の `RCTDeviceEventEmitter`（モジュール）/ `EventDispatcher`（ビュー） |
 
 ### 3-2. エラー処理の方針
@@ -709,7 +757,9 @@ key      = "$prefix/$label'/${time}_${uid}_$name'"
 
 - UI スレッド・JS スレッドで、推論・デコード・ネットワーク・DB の処理をしない。
 - 端末内の写真を削除・上書き・移動する API（`DocumentsContract.deleteDocument` など）を呼ばない。
-  - 唯一の例外は、撮影に失敗したときに、作ったばかりの空のファイルを消すこと（`SafFolderAccess.delete`）。
+  - 例外は、撮影のためにアプリ自身が作ったばかりのファイルを消す次の 2 つだけ（`SafFolderAccess.delete`）。
+    - 撮影・保存に失敗した（取り消しを含む）ときの、作ったファイル。
+    - 同名があったためにプロバイダが別名で作ったファイル（`createUniqueFile` が次の名前を試す前に消す）。
 - 元の写真を加工したもの（縮小版など）を S3 に送らない。送るのは、元ファイルのバイト列だけとする。
 - AWS の固定アクセスキー・シークレットを、コード・リソース・`BuildConfig` に入れない。
 - AWS SDK の自動再試行を有効にしない（ストリーム本体は再送できないため。再試行は `S3Uploader` で行う）。
@@ -819,6 +869,8 @@ CREATE INDEX idx_photo_record_run ON photo_record(last_run_id);
 
 ```xml
 <uses-permission android:name="android.permission.CAMERA"/>
+<!-- カメラは必須にしない。カメラのない端末でも、フォルダの一括処理のために入れられる -->
+<uses-feature android:name="android.hardware.camera.any" android:required="false"/>
 <uses-permission android:name="android.permission.INTERNET"/>
 <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -842,7 +894,7 @@ CREATE INDEX idx_photo_record_run ON photo_record(last_run_id);
 | --- | --- | --- |
 | UNIQUE_WORK_NAME | `snapsort-batch` | BatchScheduler |
 | NOTIFICATION_CHANNEL_ID | `batch` | BatchNotifications |
-| SUPPORTED_MIME | `image/jpeg`, `image/png`。API 28 以上では `image/heic`, `image/heif` も対象 | FolderScanner |
+| SUPPORTED_MIME | `image/jpeg`, `image/png`。API 28 以上では `image/heic`, `image/heif` も対象。0 バイトのファイルは対象にしない（保存中の撮影ファイル） | FolderScanner |
 | DECODE_MIN_LONG_SIDE | 640 | ImageLoader |
 | LETTERBOX_PAD | 114/255 | Letterbox |
 | NUM_THREADS | 4（CPU。GPU Delegate は MVP では使わない） | ModelLoader |
@@ -854,7 +906,9 @@ CREATE INDEX idx_photo_record_run ON photo_record(last_run_id);
 | ORIGINAL_NAME_MAX | 100 | S3KeyBuilder |
 | SOURCE_CODE_URL | `https://github.com/tthogho1/snapsort` | `src/constants.ts`（設定画面のモデル情報の欄に表示する。RN 側の定数） |
 | BATCH_RUN_KEEP | 50 | BatchRunDao |
-| CAMERA_FILE_PREFIX | `SNAP_` + `yyyyMMdd_HHmmss` | SnapCameraView |
+| CAMERA_FILE_PREFIX | `SNAP_` + `yyyyMMdd_HHmmss`（拡張子 `jpg`、MIME `image/jpeg`） | CaptureFileNamer |
+| MAX_NAME_ATTEMPTS | 100（同名を避けて `_1`, `_2`… を試す上限） | SafFolderAccess |
+| SAVING_TIMEOUT_MS | 15000（撮影の結果が来ない場合に、撮影ボタンの「保存しています…」を解除するまでの時間） | CameraScreen |
 | HTTP_TIMEOUT | 接続 10 秒 / 読み書き 60 秒 | S3ClientFactory |
 
 #### 5-1-2. 利用者が設定するパラメータ（設定画面）と入力チェック
@@ -903,7 +957,7 @@ CREATE INDEX idx_photo_record_run ON photo_record(last_run_id);
 | `E_NO_ACTIVITY` | TurboModule | pickTargetFolder | Activity がない | — |
 | `E_FOLDER_NOT_SET` | 撮影 | SnapCameraView | 対象フォルダが未設定 | — |
 | `E_CAMERA_UNAVAILABLE` | 撮影 | SnapCameraView | カメラのバインドに失敗した | — |
-| `E_CAPTURE_FAILED` | 撮影 | SnapCameraView | 撮影・保存に失敗した | — |
+| `E_CAPTURE_FAILED` | 撮影 | PhotoCapturer, SnapCameraView | 撮影・保存に失敗した。ファイルを作れなかった、空いている名前がない、前の撮影を保存中に撮影を求められた場合も含む | — |
 | `E_UNEXPECTED` | 共通 | 全体 | 想定外の例外 | — |
 
 - 失敗した写真は、すべて次回の一括処理で再び対象になる（F-07）。MVP では、再試行回数の上限による打ち切りはしない。
@@ -927,7 +981,7 @@ CREATE INDEX idx_photo_record_run ON photo_record(last_run_id);
 | MSG-010 | エラー | 設定が不足しているため、処理できませんでした | `SETTINGS_INCOMPLETE` |
 | MSG-011 | エラー | 対象フォルダにアクセスできません。設定画面でフォルダを選び直してください | `FOLDER_PERMISSION_LOST` |
 | MSG-012 | エラー | 分類モデルを読み込めませんでした。アプリを再インストールしてください | `MODEL_INVALID` |
-| MSG-020 | 情報 | 保存しました（次回の処理で分類・送信します）: {fileName} | 撮影の成功 |
+| MSG-020 | 情報 | 保存しました（次回の処理で分類・送信します）: {fileName} | 撮影の成功（`savedPhotoMessage(fileName)`） |
 | MSG-021 | エラー | 撮影に失敗しました。もう一度お試しください | `E_CAPTURE_FAILED` |
 | MSG-022 | エラー | カメラを使用できません。設定でカメラの権限を許可してください | 権限の拒否、`E_CAMERA_UNAVAILABLE` |
 | MSG-030 | 情報 | 設定を保存しました | 保存の成功 |
@@ -997,23 +1051,26 @@ export default TurboModuleRegistry.getEnforcing<Spec>('SnapSort');
 
 ```ts
 // src/specs/SnapCameraViewNativeComponent.ts
-import type { ViewProps, HostComponent } from 'react-native';
-import type { DirectEventHandler } from 'react-native/Libraries/Types/CodegenTypes';
-import codegenNativeComponent from 'react-native/Libraries/Utilities/codegenNativeComponent';
-import codegenNativeCommands from 'react-native/Libraries/Utilities/codegenNativeCommands';
+// RN 0.88 は react-native/Libraries/... の深い import を拒否するため、最上位から import する
+import type { CodegenTypes, HostComponent, ViewProps } from 'react-native';
+import { codegenNativeCommands, codegenNativeComponent } from 'react-native';
 
-type CaptureResult = Readonly<{ ok: boolean; fileName: string | null; errorCode: string | null }>;
-type CameraError = Readonly<{ code: string; message: string }>;
+export type CaptureResult = Readonly<{ ok: boolean; fileName: string | null; errorCode: string | null }>;
+export type CameraError = Readonly<{ code: string; message: string }>;
+export type CameraReadyChange = Readonly<{ ready: boolean }>;
 export interface NativeProps extends ViewProps {
   active: boolean;
-  onCaptureResult?: DirectEventHandler<CaptureResult>;
-  onCameraError?: DirectEventHandler<CameraError>;
+  onCaptureResult?: CodegenTypes.DirectEventHandler<CaptureResult>;
+  onCameraError?: CodegenTypes.DirectEventHandler<CameraError>;
+  onCameraReadyChange?: CodegenTypes.DirectEventHandler<CameraReadyChange>;
 }
 type ComponentType = HostComponent<NativeProps>;
-interface NativeCommands { takePhoto: (ref: React.ElementRef<ComponentType>) => void; }
-export const Commands = codegenNativeCommands<NativeCommands>({ supportedCommands: ['takePhoto'] });
-export default codegenNativeComponent<NativeProps>('SnapCameraView');
+interface NativeCommands { takePhoto: (viewRef: React.ElementRef<ComponentType>) => void; }
+export const Commands: NativeCommands = codegenNativeCommands<NativeCommands>({ supportedCommands: ['takePhoto'] });
+export default codegenNativeComponent<NativeProps>('SnapCameraView') as ComponentType;
 ```
+
+- `takePhoto` 1 回に対して `onCaptureResult` を必ず 1 回だけ返す（1-6）。`onCameraError` は、カメラを起動できなかったときに送る。`onCameraReadyChange` は、カメラの状態が `OPEN` になったとき（`ready=true`）と、`OPEN` でなくなったとき・解放したとき（`ready=false`）に、変化があった場合だけ送る。`CameraError.message` は調査用で、画面には `code` から引いた文言だけを出す。
 
 - **`processed` の定義**: `uploaded + failed` とする。
 - **`unknown`**: `uploaded` の内数。
@@ -1053,18 +1110,19 @@ export default codegenNativeComponent<NativeProps>('SnapCameraView');
 | フォルダ選択 | `Intent.ACTION_OPEN_DOCUMENT_TREE` → `takePersistableUriPermission(uri, FLAG_GRANT_READ_URI_PERMISSION or FLAG_GRANT_WRITE_URI_PERMISSION)` |
 | 一覧 | `DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, getTreeDocumentId(treeUri))` を、`COLUMN_DOCUMENT_ID, DISPLAY_NAME, MIME_TYPE, SIZE, LAST_MODIFIED` で照会する。`MIME_TYPE_DIR` は除外する |
 | 読み取り | `buildDocumentUriUsingTree(treeUri, documentId)` → `ContentResolver.openInputStream` |
-| 撮影の保存 | `DocumentsContract.createDocument(resolver, parentDocUri, "image/jpeg", name)`。名前が重複していないかは、事前の一覧で確かめる（`SNAP_…_1.jpg` と連番を付ける） |
-| 権限の確認 | `contentResolver.persistedUriPermissions` に treeUri があり、読み取りが許可されていること |
+| 撮影の保存 | `DocumentsContract.createDocument(resolver, parentDocUri, "image/jpeg", name)` → `openOutputStream(uri, "w")`。事前の一覧はしない。作成後に `COLUMN_DISPLAY_NAME` を照会し、希望の名前と違えば（同名があり、プロバイダが `name (1).jpg` などの別名にした）そのファイルを消して `SNAP_…_1.jpg`, `_2` … を試す（最大 100 回） |
+| 権限の確認 | `contentResolver.persistedUriPermissions` に treeUri があり、一括処理では読み取り、撮影では書き込みが許可されていること |
 | 制約 | Android 11 以上では、ストレージのルートや `Download` フォルダ自体は選べない（OS の制約）。`DCIM` 配下のサブフォルダ、または利用者が作ったフォルダを選ぶ |
 
 ### 6-5. CameraX
 
 | 項目 | 内容 |
 | --- | --- |
-| ユースケース | `Preview`（PreviewView）+ `ImageCapture`（`CAPTURE_MODE_MINIMIZE_LATENCY`）。背面カメラ |
-| ライフサイクル | `active=true` で `bindToLifecycle`、`false` または Activity の停止で `unbindAll` |
+| ユースケース | `Preview`（`PreviewView`。`COMPATIBLE` モード＝TextureView で、React のレイアウトの中に収める。`FILL_CENTER`）+ `ImageCapture`（`CAPTURE_MODE_MINIMIZE_LATENCY`）。背面カメラだけ（前面カメラ・フラッシュ・ズームは扱わない） |
+| ライフサイクル | `active=true` で `bindToLifecycle`、`false` または Activity の停止で `unbindAll`。バインド後は `cameraInfo.cameraState`（LiveData）を Activity のライフサイクルで監視し、`OPEN` かどうかを `onCameraReadyChange` で送る。監視開始時に LiveData が渡す直前の状態は使わず（再バインド直後は前回の `OPEN` が残っているため）、以後の変化だけで判定する。解放時に監視を外す |
 | 保存 | `ImageCapture.OutputFileOptions.Builder(outputStream)`。EXIF の回転・撮影日時は CameraX が書き込む |
-| エラー処理 | バインドの失敗: `onCameraError(E_CAMERA_UNAVAILABLE)`<br>撮影の失敗: `onCaptureResult(ok=false, E_CAPTURE_FAILED)` |
+| エラー処理 | バインドの失敗: `onCameraError(E_CAMERA_UNAVAILABLE)`。画面は「カメラを再起動」ボタンを出し、押されたらビューを作り直す（タブに戻ったときも再起動する）<br>撮影の失敗: `onCaptureResult(ok=false, E_CAPTURE_FAILED)` |
+| レイアウト | React はネイティブビューの子を配置しないため、`requestLayout` で `PreviewView` を自分で measure・layout する |
 
 ### 6-6. 推論モデル（YOLO26n / LiteRT）
 
@@ -1091,7 +1149,8 @@ basic-design 2-2 のとおり（下部タブ: `Home` / `Camera` / `Settings`。�
 | 画面 | コンポーネント構成 | 状態・ロジック |
 | --- | --- | --- |
 | HomeScreen | `SetupBanner`（MSG-001、設定画面へ移るボタン）／`Text` 対象フォルダ名／`Button` 開始／`ProgressPanel`（ProgressBar、件数、中断ボタン）／`LastRunSummary`（MSG-004〜007・010〜012） | `useSettings().isComplete`、`useBatch()`、`useToast()`。開始ボタンは `!isComplete \|\| isRunning` のとき押せない。開始前に `PermissionsAndroid.request(POST_NOTIFICATIONS)` を呼ぶ（API 33 以上。結果に関係なく続ける）。中断ボタンは押したら、その実行の間は押せなくする。開始・中断の失敗はトーストで出す |
-| CameraScreen | `SnapCameraView`（全面）／撮影ボタン／`Toast`（MSG-020〜022）／`SetupBanner`（MSG-002） | `useCameraPermission()`。拒否されたら説明と `Linking.openSettings()` を出す。撮影ボタンは `saving` の間、押せない（`onCaptureResult` を受けたら解除する） |
+| CameraScreen | `SnapCameraView`（プレビュー領域）／`Toast`（MSG-020〜022。プレビューの上に重ね、撮影ボタンには重ねない）／`SetupBanner`（MSG-002）／「カメラを再起動」ボタン（`onCameraError` の後だけ）／撮影ボタン／`CameraPermissionPrompt`（権限がないとき） | `active = 権限あり && useIsFocused() && useForeground()`。撮影ボタンは、`active` でない・カメラが準備完了でない（`cameraReady`。`onCameraReadyChange` で更新し、`active=false`・起動失敗・再起動で `false` に戻す）・設定の読み込み中・フォルダ未設定・`saving`・カメラの起動失敗のときは押せない。`ready=true` を受けたら起動失敗の表示も解除する。`saving` は `onCaptureResult` を受けたら解除する（来なければ `SAVING_TIMEOUT_MS` で解除） |
+| CameraPermissionPrompt | MSG-022 ／「カメラを許可する」（`denied`）または「設定を開く」（`blocked`、`Linking.openSettings()`） | `checking` の間は何も出さない |
 | SettingsScreen | フォルダ行（名前 + 「フォルダを選択」）／`FieldInput` × 4（リージョン・バケット・ベースフォルダ・ID プール ID）／`ThresholdSlider`／接続テストボタン／保存ボタン／モデル情報 | 入力はローカルの state で持つ。保存済みの値で入力欄を埋め直すのは、未保存の変更（`dirty`）がないときだけ（タブを移っても入力は消えない）。項目を編集したら、その項目のエラーを消す。保存時は `saveSettings` の `errors` を項目の下に表示する（MSG-040〜047）。一括処理中は保存ボタンと「フォルダを選択」を押せない（`useBatch().isRunning`）。接続テストは保存済みの設定で行うため、`dirty` の間は押せない。結果は `useToast()` のトーストで出す |
 
 - `Toast` は画面の下部に重ねて表示する（`position: absolute`）。`ScrollView` の外に置く。中に置くと、スクロールした状態では見えないため。3 秒で消える。
@@ -1108,6 +1167,9 @@ basic-design 2-2 のとおり（下部タブ: `Home` / `Camera` / `Settings`。�
   - 権限の有効性はネイティブ側で判定し、処理全体の失敗（MSG-011）として返す。
 - **`useToast()`**: `toast`・`notify(text, kind)`・`showError(e)`（reject の `code` を 5-3 の文言にする）・`hide()`。トーストの ID は連番で、同じ文言でも表示し直す。
 - **`useCameraPermission()`**: `PermissionsAndroid.check` / `request(CAMERA)`。`never_ask_again` は `blocked` として扱う。
+  - 初めて前面に出たときに確認し、なければ 1 回だけ要求する。以後、前面に戻るたびに確認だけ行う（OS の設定で許可された場合に反映するため。勝手に要求し直さない）。
+  - `request()` の失敗（表示する Activity がないなど）は `denied` にする。
+- **`useForeground()`**: `AppState` が `active` の間 true。カメラ画面と `useCameraPermission` が使う。
 
 ---
 
@@ -1127,7 +1189,10 @@ basic-design 2-2 のとおり（下部タブ: `Home` / `Camera` / `Settings`。�
 | `ImageLoader`, `Letterbox` | 縮小率、EXIF 回転、破損ファイル、PNG / HEIC | junit（Robolectric）、android-instrumented |
 | `YoloClassifier` + 実モデル | テスト画像（バス・人物・何も写っていない画像）で、期待するラベル（`bus`・`person`・`unknown`）になること、1 枚 1 秒以内 | android-instrumented |
 | Room の DAO / マイグレーション | 一意制約、upsert、状態遷移、古い実行記録の削除、`observeLatest` が中断後の最終状態を流すこと | android-instrumented |
-| SAF / 撮影保存 | 連番の付与、撮影失敗時に空ファイルを消すこと | android-instrumented |
+| 撮影の保存（CameraX なし） | `PhotoCapturer` の手順と失敗時の削除・取り消し時の削除、`CaptureFileNamer`、`FolderScanner` の 0 バイト除外 | junit（`SafFolderAccess` はモック） |
+| SAF / 撮影保存 | 連番の付与（実際のプロバイダが別名にしたときの扱い）、撮影失敗時に空ファイルを消すこと | android-instrumented |
+| カメラ画面 | 権限の状態ごとの表示、フォルダ未設定の案内、撮影ボタンの有効・無効、結果の表示、再起動ボタン | jest（`SnapCameraView` は `jest.setup.js` のモック。`Commands.takePhoto` を記録し、`onCaptureResult` / `onCameraError` / `onCameraReadyChange` をテストから送る） |
+| 実カメラ | プレビューの表示、撮影から保存まで | Maestro（エミュレータの仮想カメラ）／手動（実機の画質・回転） |
 | RN 画面・フック | 設定不足時の案内、ボタンの有効・無効、進捗の表示、エラーコードから文言への変換、入力エラーの表示 | jest（React Native Testing Library 14 + test-renderer。TurboModule は `src/test/mockSnapSort.ts` でモックし、進捗イベントは `DeviceEventEmitter` で送る） |
 | AWS 構成（Terraform） | 入力チェック（リージョン・バケット名・ベースフォルダ）、ゲストの権限が `s3:PutObject` を `{bucket}/{base_prefix}/*` に限ること、公開ブロック、任意の費用アラートと削除ルール | `terraform test`（AWS プロバイダをモック。AWS に接続しない） |
 | 一連の操作 | 設定→撮影→一括処理→完了表示、再起動後の再送、中断 | Maestro（検証用バケット・ID プールを使う） |

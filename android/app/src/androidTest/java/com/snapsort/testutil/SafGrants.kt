@@ -48,6 +48,11 @@ object SafGrants {
         val dir = TestDocs.devicePath(root)
         Shell.script("rm -rf $dir\nmkdir -p $dir\n")
         val names = TestDocs.names(root)
+        if (names.isEmpty()) {
+            // An empty folder (the camera tests save into it): nothing to copy.
+            verifyStaged(root, names)
+            return
+        }
         val first = names.first()
         Shell.write("$dir/$first", TestSupport.readTestAsset(TestDocs.assetOf(root, first)))
         if (root == "p300") {

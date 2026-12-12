@@ -14,8 +14,11 @@ object TestDocs {
     private const val PICTURES = "primary:Pictures"
     private const val BIG_FOLDER_SIZE = 300
 
-    /** A and B: the two folders of the permission test. p3: three photos. p300: one photo copied 300 times. */
-    val rootIds: List<String> = listOf("A", "B", "p3", "p300")
+    /**
+     * A and B: the two folders of the permission test. p3: three photos. p300: one photo copied 300 times.
+     * cam: an empty folder for the camera capture tests (camera-capture-flow IT-CAM-036..044).
+     */
+    val rootIds: List<String> = listOf("A", "B", "p3", "p300", "cam")
 
     fun dirName(root: String): String = "snapsort-it-$root"
 
@@ -40,6 +43,7 @@ object TestDocs {
         when (root) {
             "A", "p3" -> listOf("bus.jpg", "empty.jpg", "person.jpg")
             "B" -> listOf("bus.jpg")
+            "cam" -> emptyList()
             "p300" -> List(BIG_FOLDER_SIZE) { "IMG_" + (it + 1).toString().padStart(3, '0') + ".jpg" }
             else -> throw IllegalArgumentException("unknown test folder $root")
         }

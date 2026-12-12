@@ -1,0 +1,34 @@
+appId: com.snapsort
+name: ST-CAM-013 「カメラを許可する」を押して許可すると、プレビューと撮影ボタンが出る
+tags:
+  - system
+  - camera
+  - permission
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-013（空の Pictures/snapsort-test）。
+# 前提の「ST-CAM-012 の直後（1 回拒否）」はこのフロー内で作る。
+# 後始末: scripts/snap-files.sh expect 1（run-case.sh が実行）。
+- launchApp:
+    clearState: true
+    permissions:
+      all: unset
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/camera-permission-deny.yaml
+- extendedWaitUntil:
+    visible:
+      id: camera-request
+    timeout: 10000
+
+# 手順 1: 許可の画面が再び出る
+- tapOn:
+    id: camera-request
+# 手順 2: 許可
+- runFlow: ../subflows/camera-permission-allow.yaml
+
+# 手順 3: 案内が消え、プレビューと撮影ボタン。撮影できる
+- runFlow: ../subflows/wait-camera-preview.yaml
+- assertNotVisible: "カメラを使用できません.*"
+- runFlow: ../subflows/shoot.yaml
+- takeScreenshot: ST-CAM-013_END

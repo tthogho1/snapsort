@@ -1,0 +1,31 @@
+appId: com.snapsort
+name: ST-CAM-001 カメラタブを開くと、2 秒以内にプレビューが出て、カメラの準備ができると撮影ボタンが押せる
+tags:
+  - system
+  - camera
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-001（空の Pictures/snapsort-test）。カメラの権限は許可済み（Maestro 既定の全許可）。
+# 2 秒はプレビューだけの目標（エミュレータでは参考値。超えた場合は ST-CAM-019 の実機で判断する）。
+# 「撮影」ボタンが押せるまでの時間は記録のみ（目標値なし。commands.json の所要時間に残る）。
+# 準備前のボタンの状態の確認は一瞬で終わりうるため ST-CAM-022 で行う。ここでは押せるようになることだけを確認する。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/setup-camera.yaml
+
+- tapOn:
+    id: tab-camera
+# 押してから 2 秒以内にプレビュー（映像が出始めた時点の画面を証跡に残す）
+- extendedWaitUntil:
+    visible:
+      id: camera-preview
+    timeout: 2000
+- takeScreenshot: ST-CAM-001_PREVIEW
+# カメラの準備ができると「撮影」ボタンが押せる状態になる（待ち時間は 15 秒まで。記録のみ）
+- runFlow: ../subflows/wait-camera-preview.yaml
+# 許可の画面・案内は出ない。アプリは終了していない
+- assertNotVisible: ".*(take pictures|写真(と|や)動画).*"
+- assertNotVisible: "撮影するには、設定画面で保存先フォルダを選んでください"
+- assertNotVisible: "カメラを使用できません.*"
+- assertVisible:
+    id: camera-screen
+- takeScreenshot: ST-CAM-001_END

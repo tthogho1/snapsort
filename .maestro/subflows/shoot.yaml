@@ -1,0 +1,27 @@
+appId: com.snapsort
+---
+# 「撮影」を 1 回押し、「保存しました…: SNAP_….jpg」が出るのを待つ（15 秒）。
+# 前の保存メッセージがまだ出ていても取り違えないよう、直前のファイル名と違うメッセージだけを待つ
+# （ST-CAM-006 のように、メッセージが消える前に続けて撮るため）。
+# 「保存しています…」の間は押せない＝押しても無視されるため、押す前にボタンが押せる状態になるのを待つ。
+- extendedWaitUntil:
+    visible:
+      id: shutter-button
+      enabled: true
+    timeout: 15000
+- evalScript: ${output.prevSnap = 'NONE'}
+- runFlow:
+    when:
+      visible: "保存しました（次回の処理で分類・送信します）.*"
+    commands:
+      - copyTextFrom: "保存しました（次回の処理で分類・送信します）.*"
+      - evalScript: ${output.prevSnap = (maestro.copiedText.match(/SNAP_\d\d\d\d\d\d\d\d_\d\d\d\d\d\d(_\d+)?/) || ['NONE'])[0]}
+# 待機用の正規表現は evalScript で組み立てる（${...} と同じ文字列に {n} の } を置くと Maestro が誤って JS 評価するため、{n} は使わない）
+- evalScript: '${output.snapRe = "保存しました（次回の処理で分類・送信します）: (?!" + output.prevSnap + "\\.jpg)SNAP_\\d\\d\\d\\d\\d\\d\\d\\d_\\d\\d\\d\\d\\d\\d(_\\d+)?\\.jpg"}'
+- tapOn:
+    id: shutter-button
+- extendedWaitUntil:
+    visible: ${output.snapRe}
+    timeout: 15000
+- assertNotVisible: "撮影に失敗しました.*"
+- assertNotVisible: "対象フォルダにアクセスできません.*"

@@ -1,0 +1,39 @@
+appId: com.snapsort
+name: "ST-CAM-005 撮影すると 2 秒以内に「保存しました…: SNAP_….jpg」が表示される"
+tags:
+  - system
+  - camera
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-005（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 後始末: scripts/snap-files.sh expect 1（run-case.sh が実行。確認後に SNAP_*.jpg を消す）。
+# 2 秒はエミュレータでは参考値。「保存しています…」の間の表示は保存が速く読み取りが競合するため、
+# 自動では確認しない（結果の「撮影」に戻って押せることで確認する）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+
+# 手順 1: 押してから 2 秒以内にメッセージが出て、ボタンが「撮影」に戻って押せる
+- tapOn:
+    id: shutter-button
+- extendedWaitUntil:
+    visible: "保存しました（次回の処理で分類・送信します）: SNAP_\\d{8}_\\d{6}(_\\d+)?\\.jpg"
+    timeout: 2000
+- assertVisible:
+    id: shutter-button
+    text: "撮影"
+    enabled: true
+- assertNotVisible: "保存しています…"
+- assertNotVisible: "撮影に失敗しました.*"
+- assertNotVisible: "対象フォルダにアクセスできません.*"
+- takeScreenshot: ST-CAM-005_END
+
+# 手順 2: メッセージは数秒で消える。プレビューは動き続ける（画面が固まらない）
+- runFlow: ../subflows/wait-toast-gone.yaml
+- assertVisible:
+    id: camera-preview
+- assertVisible:
+    id: shutter-button
+    enabled: true

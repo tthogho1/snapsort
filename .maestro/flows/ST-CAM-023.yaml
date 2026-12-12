@@ -1,0 +1,57 @@
+appId: com.snapsort
+name: ST-CAM-023 別のタブやホームボタンから戻ったあと、撮影ボタンを 1 回押すと写真が 1 枚だけ保存される
+tags:
+  - system
+  - camera
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-023（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 後始末: scripts/snap-files.sh expect 2（run-case.sh が実行）。
+# 「SNAP_ の JPEG が 2 枚だけ」（別タブ経由 1 枚・ホームボタン経由 1 枚。1 回押して 2 枚になったり、
+# 保存されなかったりしていない）は、このファイル数の確認で担保する。
+# 戻った直後のグレー表示（準備前は押せない）は、エミュレータでは再起動が速く観測できないため
+# このフローでは確認しない（結合テスト IT-CAM-049・052 で担保）。
+# 「数秒待つ」「10 秒ほど待つ」は ST-CAM-016・017 と同じく waitForAnimationToEnd で代える。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+
+# 手順 1: ホームタブへ移る（カメラはいったん止まる）
+- runFlow: ../subflows/goto-home.yaml
+- waitForAnimationToEnd:
+    timeout: 3000
+
+# 手順 2: カメラタブへ戻り、押せる状態になるのを待つ。黄色い案内・権限の案内は出ない
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+
+# 手順 3: 1 回押す。「保存しました…: SNAP_….jpg」が出る。失敗の表示は出ない
+- runFlow: ../subflows/shoot.yaml
+- assertNotVisible: "カメラを使用できません.*"
+- assertVisible:
+    id: camera-screen
+- runFlow: ../subflows/wait-toast-gone.yaml
+
+# 手順 4: ホームボタンでアプリを裏に回し、前面へ戻す（状態は消さない。ST-CAM-017 と同じ流儀）
+- pressKey: home
+- waitForAnimationToEnd:
+    timeout: 3000
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: camera-screen
+    timeout: 15000
+
+# 手順 5: 押せる状態になるのを待つ。黄色い案内・権限の案内は出ない
+- runFlow: ../subflows/wait-camera-preview.yaml
+
+# 手順 6: 1 回押す。「保存しました…: SNAP_….jpg」が出る。失敗の表示は出ない
+- runFlow: ../subflows/shoot.yaml
+- assertNotVisible: "カメラを使用できません.*"
+- assertVisible:
+    id: camera-screen
+- takeScreenshot: ST-CAM-023_END

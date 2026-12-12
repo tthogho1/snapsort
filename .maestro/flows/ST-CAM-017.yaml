@@ -1,0 +1,35 @@
+appId: com.snapsort
+name: ST-CAM-017 ホームボタンでアプリを離れて戻ると、プレビューが再び出て撮影できる
+tags:
+  - system
+  - camera
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-017（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 後始末: scripts/snap-files.sh expect 1（run-case.sh が実行）。
+# 「10 秒ほど待つ」は固定待ちを使えないため、画面の落ち着きを待つ最小限にしている（ST-BATCH-018 と同じ流儀）。
+# 「最近使ったアプリから戻る」は launchApp（stopApp: false）で前面へ戻す（状態は消さない）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+
+# 手順 1-2
+- pressKey: home
+- waitForAnimationToEnd:
+    timeout: 3000
+
+# 手順 3: 戻ると「カメラ」タブのまま、2 秒以内にプレビューが再び出る
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: camera-screen
+    timeout: 15000
+- runFlow: ../subflows/wait-camera-preview-2s.yaml
+- assertNotVisible: ".*(take pictures|写真(と|や)動画).*"
+
+# 手順 4
+- runFlow: ../subflows/shoot.yaml
+- takeScreenshot: ST-CAM-017_END

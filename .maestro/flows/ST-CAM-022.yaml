@@ -1,0 +1,64 @@
+appId: com.snapsort
+name: ST-CAM-022 カメラの準備ができるまで撮影ボタンは押せず、準備ができると押せるようになって撮影できる
+tags:
+  - system
+  - camera
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-022（空の Pictures/snapsort-test）。カメラの権限は許可済み（Maestro 既定の全許可）。
+# 後始末: scripts/snap-files.sh expect 1（run-case.sh が実行）。準備前に押した分が保存されていないこと
+# （SNAP_ の JPEG が手順 4 の 1 枚だけ）は、このファイル数の確認で担保する。
+#
+# 準備前の状態は一瞬で終わりうる（エミュレータでは約 5 秒かかることが多いが保証はない）。競合で不安定にならないよう:
+#  - 状態の確認は assertVisible（自動でリトライする）で行い、固定待ちは使わない
+#  - 準備前の押下は「enabled: false の要素だけを押す」指定にする。押す直前に準備ができていたら
+#    押下自体が成立せず（撮影してしまわない）、撮影枚数が増えて仕様違反になることを避ける
+#  - 1 回目の押下は必須、2・3 回目は準備が間に合って終わった場合を許す（optional: true は押下の成立だけ。
+#    「押せない」ことの確認は、前後の assert とファイル数の確認で行う）
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/setup-camera.yaml
+
+# 手順 1: カメラタブを開いた直後。ボタンはグレー表示（押せない）
+- tapOn:
+    id: tab-camera
+- assertVisible:
+    id: shutter-button
+    text: "撮影"
+    enabled: false
+
+# 手順 2: 準備前に押してみる（数回）。何も起きない
+- tapOn:
+    id: shutter-button
+    enabled: false
+    retryTapIfNoChange: false
+- tapOn:
+    id: shutter-button
+    enabled: false
+    retryTapIfNoChange: false
+    optional: true
+- tapOn:
+    id: shutter-button
+    enabled: false
+    retryTapIfNoChange: false
+    optional: true
+- assertNotVisible: "保存しています…"
+- assertNotVisible: "保存しました.*"
+- assertNotVisible: "撮影に失敗しました.*"
+- assertNotVisible: "カメラを使用できません.*"
+- assertVisible:
+    id: camera-screen
+
+# 手順 3: 準備ができるとボタンが押せる状態になる（15 秒まで待つ。かかった時間は記録のみ）。
+# 映像が出ていて、黄色い案内・権限の案内は出ない（wait-camera-preview.yaml が確認する）
+- runFlow: ../subflows/wait-camera-preview.yaml
+- assertNotVisible: "保存しました.*"
+- assertNotVisible: "撮影に失敗しました.*"
+- assertNotVisible: "カメラを使用できません.*"
+
+# 手順 4: 1 回押しただけで撮影される（押せる状態になってから押す。shoot.yaml が押せるのを待って押す）
+- runFlow: ../subflows/shoot.yaml
+- assertVisible:
+    id: shutter-button
+    text: "撮影"
+    enabled: true
+- takeScreenshot: ST-CAM-022_END

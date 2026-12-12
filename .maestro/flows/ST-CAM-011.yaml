@@ -1,0 +1,64 @@
+appId: com.snapsort
+name: ST-CAM-011 一括処理の実行中もカメラで撮影でき、その写真は次回の処理で送られる
+tags:
+  - system
+  - camera
+  - batch
+  - aws
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-011（snapsort-test に 60 枚）。カメラの権限は許可済み。
+# 環境変数: REGION, BUCKET, BASE_PREFIX（= 今回のベースフォルダ）, POOL_ID。端末がネットワークに接続できること。
+# 後始末: S3 の今回のベースフォルダの削除（scripts/s3-cleanup.sh delete）と SNAP_*.jpg の削除（scripts/snap-files.sh）。
+# 仕様の補足: 開始の直後（一覧を作る前）に撮った場合は 61 件になることがある。その場合は手順 5 を
+# 「未処理の写真はありませんでした」（合計 61 件）で判断する。
+- runFlow: ../subflows/setup-batch.yaml
+
+# 手順 1: 開始して、進捗が出るのを待つ
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible:
+      id: progress-text
+      text: "写真を分類しています（([1-9]|[1-5][0-9]) / 60）"
+    timeout: 120000
+
+# 手順 2: すぐにカメラタブ。画面が固まらず、プレビューと撮影ボタンが出る
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+
+# 手順 3: 撮影
+- runFlow: ../subflows/shoot.yaml
+
+# 手順 4: ホームへ戻り、一括処理が最後まで進む（撮影した 1 枚は数えない。開始直後なら 61）
+- runFlow: ../subflows/goto-home.yaml
+- extendedWaitUntil:
+    visible: "完了しました。送信 6[01] 件（うち unknown \\d+ 件）、失敗 0 件"
+    timeout: 600000
+- extendedWaitUntil:
+    visible:
+      id: start-button
+      enabled: true
+    timeout: 30000
+
+# 手順 5
+- runFlow:
+    when:
+      visible: "完了しました。送信 60 件（うち unknown 20 件）、失敗 0 件"
+    commands:
+      - tapOn:
+          id: start-button
+      - extendedWaitUntil:
+          visible: "完了しました。送信 1 件（うち unknown [01] 件）、失敗 0 件"
+          timeout: 180000
+- runFlow:
+    when:
+      visible: "完了しました。送信 61 件.*"
+    commands:
+      - tapOn:
+          id: start-button
+      - extendedWaitUntil:
+          visible: "未処理の写真はありませんでした"
+          timeout: 120000
+- assertNotVisible: "対象フォルダにアクセスできません.*"
+- takeScreenshot: ST-CAM-011_END

@@ -1,0 +1,46 @@
+appId: com.snapsort
+name: ST-CAM-004 案内から設定画面でフォルダを選ぶと、カメラ画面で撮影できるようになる
+tags:
+  - system
+  - camera
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-004（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 後始末と手順 5（保存先に SNAP_ の JPEG が 1 枚）: scripts/snap-files.sh expect 1（run-case.sh が実行）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+
+# ST-CAM-003 の状態
+- tapOn:
+    id: tab-camera
+- extendedWaitUntil:
+    visible: "撮影するには、設定画面で保存先フォルダを選んでください"
+    timeout: 15000
+
+# 手順 1: 「設定を開く」で設定画面が開く
+- tapOn:
+    id: camera-folder-banner-action
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 10000
+
+# 手順 2: フォルダを選ぶ
+- runFlow:
+    file: ../subflows/pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+
+# 手順 3: カメラタブへ戻る。案内が消え、撮影できる
+- tapOn:
+    id: tab-camera
+- extendedWaitUntil:
+    notVisible:
+      id: camera-folder-banner
+    timeout: 15000
+- runFlow: ../subflows/wait-camera-preview.yaml
+
+# 手順 4
+- runFlow: ../subflows/shoot.yaml
+- takeScreenshot: ST-CAM-004_END

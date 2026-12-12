@@ -3,6 +3,8 @@
  * banner, button states, progress, summaries, input errors).
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { PermissionsAndroid } from 'react-native';
+import { pinAppState, restoreAppState } from '../src/test/appState';
 import App from '../src/App';
 import NativeSnapSort from '../src/specs/NativeSnapSort';
 import { COMPLETE_SETTINGS, createNativeMock, emitProgress, status } from '../src/test/mockSnapSort';
@@ -193,9 +195,18 @@ describe('Settings', () => {
 });
 
 describe('Camera tab', () => {
-  it('shows the placeholder', async () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    restoreAppState();
+  });
+
+  it('shows the camera screen, not the old placeholder', async () => {
+    pinAppState('active');
+    jest.spyOn(PermissionsAndroid, 'check').mockResolvedValue(true);
     await render(<App />);
     await fireEvent.press(await screen.findByTestId('tab-camera'));
-    expect(await screen.findByText('カメラは準備中です')).toBeTruthy();
+    expect(await screen.findByTestId('camera-preview')).toBeTruthy();
+    expect(screen.getByTestId('shutter-button')).toBeTruthy();
+    expect(screen.queryByText('カメラは準備中です')).toBeNull();
   });
 });

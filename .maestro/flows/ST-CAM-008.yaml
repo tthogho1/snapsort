@@ -1,0 +1,50 @@
+appId: com.snapsort
+name: ST-CAM-008 撮影した写真が、ホームの「処理を開始」で分類・送信される
+tags:
+  - system
+  - camera
+  - batch
+  - aws
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-008（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 環境変数: REGION, BUCKET, BASE_PREFIX（= 今回のベースフォルダ）, POOL_ID。端末がネットワークに接続できること。
+# 後始末: S3 の今回のベースフォルダの削除（scripts/s3-cleanup.sh delete）と SNAP_*.jpg の削除（scripts/snap-files.sh）。
+# S3 の中身の確認は ST-CAM-009（manual）。
+- runFlow: ../subflows/setup-batch.yaml
+
+# 手順 1: 2 回撮影する
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+- runFlow: ../subflows/shoot.yaml
+- runFlow: ../subflows/shoot.yaml
+
+# 手順 2: 撮影しただけでは処理は始まらず、前回の結果は空
+- runFlow: ../subflows/goto-home.yaml
+- assertNotVisible: "前回の結果（.*"
+- assertNotVisible:
+    id: progress-panel
+- assertVisible:
+    id: start-button
+    enabled: true
+
+# 手順 3: 撮影した 2 枚が分類・送信される
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "完了しました。送信 2 件（うち unknown [0-2] 件）、失敗 0 件"
+    timeout: 180000
+- extendedWaitUntil:
+    visible:
+      id: start-button
+      enabled: true
+    timeout: 30000
+
+# 手順 4: もう一度押すと、未処理はない（2 枚は送信済み）
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "未処理の写真はありませんでした"
+    timeout: 120000
+- assertNotVisible: "対象フォルダにアクセスできません.*"
+- takeScreenshot: ST-CAM-008_END

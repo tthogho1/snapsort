@@ -1,0 +1,39 @@
+appId: com.snapsort
+name: ST-CAM-012 権限を拒否すると、プレビューの代わりに案内と「カメラを許可する」が出る
+tags:
+  - system
+  - camera
+  - permission
+---
+# 事前準備: scripts/prepare-case.sh ST-CAM-012。カメラの権限は「未決定」で起動する（permissions: all: unset）。
+- launchApp:
+    clearState: true
+    permissions:
+      all: unset
+- runFlow: ../subflows/setup-camera.yaml
+
+# 手順 1-2: カメラタブ → 許可の画面で「許可しない」
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/camera-permission-deny.yaml
+
+# 手順 3: 案内と「カメラを許可する」。映像と撮影ボタンはない
+- extendedWaitUntil:
+    visible: "カメラを使用できません。設定でカメラの権限を許可してください"
+    timeout: 10000
+- assertVisible:
+    id: camera-request
+    text: "カメラを許可する"
+- assertNotVisible:
+    id: camera-preview
+- assertNotVisible:
+    id: shutter-button
+- takeScreenshot: ST-CAM-012_END
+
+# ほかのタブはそのまま使える。アプリは終了しない
+- runFlow: ../subflows/goto-settings.yaml
+- assertVisible:
+    id: settings-screen
+- runFlow: ../subflows/goto-home.yaml
+- assertVisible:
+    id: start-button

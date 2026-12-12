@@ -28,10 +28,17 @@ class FolderScanner(
             return mime in ALWAYS || (sdkInt >= HEIF_MIN_SDK && mime in HEIF)
         }
 
-        /** SUPPORTED_MIME filter and `display_name` order (stable for equal names). Visible for tests. */
+        /**
+         * SUPPORTED_MIME filter and `display_name` order (stable for equal names). Visible for tests.
+         * Empty files are skipped: a camera capture creates its file about a second before the JPEG is
+         * written, and a batch starting in that moment must leave it for the next run.
+         */
         fun select(
             files: List<ScannedFile>,
             sdkInt: Int,
-        ): List<ScannedFile> = files.filter { isSupported(it.mimeType, sdkInt) }.sortedBy { it.displayName }
+        ): List<ScannedFile> =
+            files
+                .filter { isSupported(it.mimeType, sdkInt) && it.sizeBytes != 0L }
+                .sortedBy { it.displayName }
     }
 }
