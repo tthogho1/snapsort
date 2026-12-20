@@ -839,3 +839,648 @@ unbind で ready が false に戻った後、再バインドして `OPEN` にな
 - 両方で、`cameraStateLive.hasObservers()` が true で、監視は 1 つだけ（二重に付いていない）
 - 両方で、`OPEN` の後に `onCameraReadyChange` が 1 回: `ready = true`（二重送出がない）
 - B で `listener1` を実行した時点では、`imageCapture` は null のまま（古いリスナーが撮影可能な状態を作らない）
+
+## 自動撮影（O-05。2026-12-20 追加）
+
+- 対象機能: 自動撮影（changes/20261220-auto-capture）
+- 対象: `bridge/SnapCameraView.kt` の `setAutoCapture` / `setTargetLabels` / `setThreshold`、`updateAnalyzer`（analyzer の開始・停止）、`fire`（発火で撮影）、`capture(trigger)`（手動と自動の共通）、`setAutoState`（`onAutoCaptureStatus`）、`release`、`bind` / `unbind` での `ImageAnalysis`。`bridge/CameraEvents.kt` の `CaptureTrigger`、`CaptureResultEvent`（`trigger` / `label`）、`AutoCaptureStatusEvent`。`bridge/SnapCameraViewManager.kt` の `autoCapture` / `targetLabels` / `threshold` の props と、`onAutoCaptureStatus` の登録
+- インプット: 詳細設計書 1-8（自動撮影のシーケンス。analyzer は「active かつ autoCapture かつ labels が空でなく、ImageAnalysis がバインド済み」のときだけ開始。停止は `clearAnalyzer()`、`analysisExecutor` に `close()` を積む、`onAutoCaptureStatus(off)`（破棄時は送らない）。止めた analyzer の遅れた通知を無視。発火しても撮影できなければ結果を送らず `rearm()`。保存に失敗しても「待つ」のまま）、2-4（SnapCameraView / Manager / CameraEvents）、6-1（`CaptureResult.trigger` / `label`、`AutoCaptureStatus.state` の 6 値、`onCaptureResult` は撮影を始められた自動撮影だけ 1 回）、6-5（ImageAnalysis は常にバインド）、5-1-1（ANALYSIS_SIZE）、8（テスト方針: props の組み合わせによる analyzer の開始・停止、停止時のモデルの解放、遅れた通知の無視、`rearm`、`trigger`/`label`、`AutoCaptureStatusEvent`）。コードレビュー（tasklist）: 撮影できなかった自動撮影の `rearm()`、自動撮影の保存中は `saving`
+
+### 追加分の方針
+
+- 既存分と同じく JUnit 5 + Robolectric + MockK で JVM 上で実行する（実行手段: junit）。実カメラ・実モデルは使わない。`WritableMap` のフェイク、`UIManagerHelper` の差し替え、`Dispatchers.setMain`、イベントの捕捉は 1 章と同じ。
+- `SnapCameraView` のコンストラクタ引数に `newDetector: () -> YoloDetector`（MockK の `YoloDetector`。`labels`・`detect`・`close` を持つ。呼び出し回数を数える）を注入する。
+- `active` と `imageAnalysis` は、`imageCapture` と同じくリフレクションで設定する（`ImageAnalysis` は `mockk<ImageAnalysis>(relaxed = true)`。`setAnalyzer(executor, analyzer)` の引数を `slot` で受け、`clearAnalyzer()` の呼び出しを記録する）。バインドそのもの（UT-SCV-048）だけ、`ProcessCameraProvider` のモック（1 章）を使う。
+- `FrameAnalyzer` は実物を使う。`setAnalyzer` で受けた analyzer に、MockK の `ImageProxy`（`toBitmap()` が Robolectric の Bitmap を返す）を `analyze` で渡して通知を起こす。`SystemClock` に依存する `now` は既定のままだと決定性がないので、フレームの間引き（200 ms）を避けるため、1 つの analyzer には 1 フレームだけ渡す。2 フレーム必要な発火（2 フレーム連続）が必要なテストでは、`mockkConstructor(FrameAnalyzer::class)` で `rearm` を記録しつつ、発火のコールバック（`onFire` / `onState`）をテストから直接呼べるよう、`FrameAnalyzer` 生成時の引数を `slot` で捕捉して使う（`onFire(TargetHit(...))`、`onState(AutoCaptureState.WATCHING, null)`）。
+- 通知はメインスレッドへ `post` されるため、`shadowOf(Looper.getMainLooper()).idle()` で進める。解析スレッド（`analysisExecutor`）での `close()` は、`verify(timeout = 5000)` で完了を待つ。固定の `sleep` は使わない。
+- 手動撮影の保存中を作るには、`capturer.capture` が `CompletableDeferred` で止まる（未決着）ようにする。
+- 既存ケースへの影響（既存の記述は変更せず、実装者がテストコードで合わせる）: UT-SCV-010・011 の `CaptureResultEvent` のデータは、既存のキーに加えて `trigger`（手動は `"manual"`）と `label`（手動は null）を持つ。UT-SCV-013 の Manager の登録イベントは 3 件から 4 件（`topAutoCaptureStatus → onAutoCaptureStatus` を追加）になる（UT-SCV-053 で確認する）。UT-SCV-001〜005 の結果イベントも `trigger = "manual"` になる。
+- 対象外: `FrameAnalyzer` の内部（frame-analyzer.md）、`AutoCaptureTrigger`（auto-capture-trigger.md）、`PhotoCapturer` の中身、実カメラでの検出・実際の `ImageAnalysis` の動作（android-instrumented・maestro）、JS 側の表示（camera-screen.md）。
+
+### 追加分のテストデータ方針
+
+- 対象ラベル: `setOf("cat","dog")`、しきい値 0.5f。発火の対象: `TargetHit("cat", 0.9f)`。
+- 撮影結果: `CaptureOutcome.Saved("SNAP_20261220_101500.jpg")`、`CaptureOutcome.Failed(ErrorCode.E_CAPTURE_FAILED)`。
+- `surfaceId = 1`、`viewTag = 42`。テストごとにモックを新規に作り、`@AfterEach` で `unmockkAll()` と `Dispatchers.resetMain()`。
+
+### 3-10. analyzer の開始・停止（props の組み合わせ）
+
+## UT-SCV-032 analyzer は 4 つの条件がすべてそろったときだけ開始する
+
+- **ID**: UT-SCV-032
+- **観点**: 組み合わせ
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+「active」「autoCapture」「ラベルが空でない」「ImageAnalysis がバインド済み」のうち 1 つでも欠ければ `setAnalyzer` を呼ばないことを確認する。
+
+### 前提条件
+
+- 追加分の方針のとおり（`imageAnalysis` はモック）
+
+### 入力
+
+- 次の 5 通り（`it.each` 相当）で、`setAutoCapture` / `setTargetLabels` と `active`・`imageAnalysis` を設定する
+  - A: `active=false`（ほかは満たす）
+  - B: `autoCapture=false`
+  - C: ラベルが空
+  - D: `imageAnalysis=null`（バインド前、またはバインド失敗）
+  - E: すべて満たす
+
+### 期待結果
+
+- A〜D: `setAnalyzer` が呼ばれず、`onAutoCaptureStatus` のイベントも出ない
+- E: `setAnalyzer(analysisExecutor, FrameAnalyzer)` が 1 回
+
+## UT-SCV-033 props を設定する順序に関係なく開始し、同じ値の再設定では二重に開始しない
+
+- **ID**: UT-SCV-033
+- **観点**: 冪等性
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`setAutoCapture(true)` → `setTargetLabels` と、その逆順のどちらでも 1 回だけ開始することと、同じ値の繰り返しの設定（React の再描画）で再開始しないことを確認する。
+
+### 前提条件
+
+- `active=true`、`imageAnalysis` はモック
+
+### 入力
+
+- A: `setAutoCapture(true)` → `setTargetLabels({"cat"})` → `setAutoCapture(true)` → `setTargetLabels({"cat"})`
+- B: `setTargetLabels({"cat"})` → `setAutoCapture(true)`
+
+### 期待結果
+
+- A・B とも `setAnalyzer` が合計 1 回、`clearAnalyzer` が 0 回
+
+## UT-SCV-034 autoCapture を false にすると停止し、モデルを解析スレッドで閉じ、off を通知する
+
+- **ID**: UT-SCV-034
+- **観点**: 状態遷移
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+停止時に、analyzer を CameraX から外し（`clearAnalyzer`）、`close()` を `analysisExecutor` に積み（解析中のフレームの後に、同じスレッドでモデルを閉じる）、`off` を 1 回送ることを確認する。
+
+### 前提条件
+
+- 開始済み。analyzer が最初のフレームでモデル（`YoloDetector` のモック）を読み込んだ状態
+
+### 入力
+
+- `analysisExecutor` を塞ぐ処理（`CountDownLatch` で待つタスク）を先に積んでおく → `setAutoCapture(false)` → 塞ぎを解く
+
+### 期待結果
+
+- `clearAnalyzer()` が 1 回
+- 塞ぎが解けるまで `detector.close()` は呼ばれず、解けた後に 1 回、解析スレッド（呼び出しスレッドではない）で呼ばれる
+- `onAutoCaptureStatus` に `state = "off"`、`errorCode = null` が 1 回
+
+## UT-SCV-035 ラベルが空になる、active が false になる場合も同様に停止する
+
+- **ID**: UT-SCV-035
+- **観点**: 条件分岐
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+停止の契機（ラベルを空にする、`setActive(false)`＝タブを離れる・バックグラウンド）ごとに、UT-SCV-034 と同じ後始末が行われることを確認する。
+
+### 前提条件
+
+- 開始済み
+
+### 入力
+
+- A: `setTargetLabels(emptySet())`
+- B: `setActive(false)`（`unbind` 経由。`imageAnalysis` が null になる前に停止する）
+
+### 期待結果
+
+- A・B とも `clearAnalyzer()` が 1 回、`detector.close()` が 1 回、`off` が 1 回
+- B: `provider.unbindAll()` も呼ばれる。再び `setActive(true)` で再バインドされ、条件がそろえば新しい analyzer が開始する（UT-SCV-036）
+
+## UT-SCV-036 停止後に再開すると、新しい analyzer とモデルを使う
+
+- **ID**: UT-SCV-036
+- **観点**: 状態遷移
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+停止した analyzer を再利用せず、再開のたびに新しい `FrameAnalyzer`（新しいモデルの読み込み）になることを確認する。
+
+### 前提条件
+
+- 開始 → 最初のフレームでモデルを読み込み → 停止済み
+
+### 入力
+
+- `setAutoCapture(true)`（再開）→ 新しい analyzer に最初のフレームを渡す
+
+### 期待結果
+
+- `setAnalyzer` が合計 2 回で、2 回目の analyzer は 1 回目と別のインスタンス
+- `newDetector` が合計 2 回（フレームごとではなく開始ごとに 1 回）
+
+## UT-SCV-037 release（ビューの破棄）は停止するが、off を通知しない
+
+- **ID**: UT-SCV-037
+- **観点**: 状態遷移
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+破棄時は JS 側ビューがなくなっているため、状態イベントを送らないこと、ただしモデルは閉じることを確認する。
+
+### 前提条件
+
+- 開始済み（モデル読み込み済み）
+
+### 入力
+
+- `view.release()`
+
+### 期待結果
+
+- `clearAnalyzer()` が 1 回、`detector.close()` が 1 回
+- `onAutoCaptureStatus` のイベントが 1 件も出ない（`off` も出ない）
+
+## UT-SCV-038 対象ラベル・しきい値の変更は、analyzer を作り直さずに共有の値を差し替える
+
+- **ID**: UT-SCV-038
+- **観点**: 条件分岐
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+ラベルやしきい値が変わっても analyzer は再開始せず、`targets`（`AtomicReference`）が新しいインスタンスに丸ごと差し替わることを確認する。内容が同じなら差し替えない（解析側が不要にリセットされない）。
+
+### 前提条件
+
+- 開始済み。`targets` の参照をリフレクションで読む
+
+### 入力
+
+- A: `setTargetLabels({"cat","dog"})` → `setTargetLabels({"dog","cat"})`（順序違いで同じ集合）
+- B: `setTargetLabels({"cat"})`（別の内容）
+- C: `setThreshold(0.5f)`（同じ値）→ `setThreshold(0.7f)`
+- D: 初期状態の `targets`
+
+### 期待結果
+
+- A: 2 回目は差し替えない（同じインスタンス）
+- B: 新しいインスタンス。`labels = {"cat"}`、`threshold` は変わらない
+- C: 同じ値では差し替えない。`0.7f` で新しいインスタンス（`labels` は維持）
+- すべての場合で `setAnalyzer` / `clearAnalyzer` は増えない
+- D: 初期値は `labels = {}`、`threshold = Settings.DEFAULT_THRESHOLD`（0.5f）
+
+## UT-SCV-039 しきい値の変更だけでは analyzer を開始・停止しない
+
+- **ID**: UT-SCV-039
+- **観点**: 条件分岐
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`setThreshold` は analyzer の開始条件に含まれないことを確認する。
+
+### 前提条件
+
+- A: autoCapture 無効の状態。B: 開始済み
+
+### 入力
+
+- `setThreshold(0.8f)`
+
+### 期待結果
+
+- A: `setAnalyzer` が呼ばれない。B: `clearAnalyzer` が呼ばれない
+
+### 3-11. 解析スレッドからの通知（遅れた通知の無視、状態イベント）
+
+## UT-SCV-040 止めた analyzer の遅れた通知（状態・発火）は無視する
+
+- **ID**: UT-SCV-040
+- **観点**: 非同期処理
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+解析スレッドから `post` された通知が、メインスレッドで処理される前に analyzer が止められた場合、その通知で撮影や状態イベントが起きないことを確認する（設計書 1-8: `analyzer === 通知元` のときだけ使う）。再開した新しい analyzer が動いている間も、古い analyzer の通知は無視される。
+
+### 前提条件
+
+- 開始済み。捕捉した `onState` / `onFire` を使う
+
+### 入力
+
+- A: analyzer の `onState(WATCHING)` と `onFire(hit)` を呼ぶ（メインスレッドの `idle` はまだ進めない）→ `setAutoCapture(false)` → `idle`
+- B: 1 回目の analyzer を停止し、再開（2 回目の analyzer）→ 1 回目の analyzer の `onFire(hit)` を呼ぶ → `idle`
+
+### 期待結果
+
+- A: `capturer.capture` が呼ばれない。`onAutoCaptureStatus` は停止による `off` のみ（`watching` は出ない）。`onCaptureResult` が出ない
+- B: `capturer.capture` が呼ばれず、2 回目の analyzer の状態も変わらない
+
+## UT-SCV-041 analyzer の状態通知を onAutoCaptureStatus に変換し、同じ状態を繰り返し送らない
+
+- **ID**: UT-SCV-041
+- **観点**: 出力の正確性
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`loading` / `watching` / `waiting` / `error` が JS の状態文字列になること、同じ状態の繰り返しは送らないこと、`error` だけは同じでも毎回送ること（`state != ERROR` の例外）、エラーコードが付くことを確認する。
+
+### 前提条件
+
+- 開始済み
+
+### 入力
+
+- `onState` を次の順に呼び、`idle` で進める: `(LOADING, null)`、`(WATCHING, null)`、`(WATCHING, null)`、`(WAITING, null)`、`(ERROR, MODEL_INVALID)`、`(ERROR, MODEL_INVALID)`
+
+### 期待結果
+
+- `onAutoCaptureStatus` のイベントが順に: `loading`、`watching`、`waiting`、`error`（`errorCode = "MODEL_INVALID"`）、`error`（同）の 5 件（2 つ目の `watching` は送らない）
+- 各イベントの `errorCode` は、`error` 以外で null
+
+## UT-SCV-042 発火すると自動撮影を始め、saving → 結果（trigger=auto, label）→ waiting の順にイベントを送る
+
+- **ID**: UT-SCV-042
+- **観点**: 正常値
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`onFire(TargetHit("cat", 0.9f))` で既存の撮影処理（`PhotoCapturer`）が呼ばれ、画面が保存中を表示できるよう `saving` が送られ、保存が済むと結果イベントに `trigger="auto"` と `label="cat"` が付き、続いて `waiting` に戻ることを確認する。
+
+### 前提条件
+
+- 開始済み。`imageCapture` はモック。`capturer.capture` は `CompletableDeferred` で保留し、後で `Saved("SNAP_20261220_101500.jpg")` で完了させる
+
+### 入力
+
+- analyzer の `onState(WAITING)` → `onFire(TargetHit("cat", 0.9f))` → `idle` → 保存を完了 → `advanceUntilIdle`
+
+### 期待結果
+
+- `capturer.capture` が 1 回
+- イベントの並びが `onAutoCaptureStatus(waiting)`、`onAutoCaptureStatus(saving)`、`onCaptureResult`（`ok=true`、`fileName="SNAP_20261220_101500.jpg"`、`errorCode=null`、`trigger="auto"`、`label="cat"`）、`onAutoCaptureStatus(waiting)`
+- 保存の完了前は `onCaptureResult` が出ていない。`onCaptureResult` は 1 回だけ
+
+## UT-SCV-043 自動撮影の保存に失敗しても、結果を送り、待機（waiting）に戻して再撮影しない
+
+- **ID**: UT-SCV-043
+- **観点**: 例外ハンドリング
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+自動撮影の保存失敗（フォルダの権限喪失など）で、`ok=false` の結果（`trigger="auto"`、`label` 付き）が 1 回送られ、状態は `waiting` に戻ること、`rearm()` を呼ばない（すぐ撮り直して同じ失敗を繰り返さない。設計書 1-8）ことを確認する。
+
+### 前提条件
+
+- 開始済み。`capturer.capture` が `Failed(E_CAPTURE_FAILED)` を返す。`FrameAnalyzer.rearm` を `mockkConstructor` + `callOriginal` で記録
+
+### 入力
+
+- `onFire(TargetHit("cat", 0.9f))` → `advanceUntilIdle`
+
+### 期待結果
+
+- `onCaptureResult` が 1 回: `ok=false`、`fileName=null`、`errorCode="E_CAPTURE_FAILED"`、`trigger="auto"`、`label="cat"`
+- 最後の状態イベントが `waiting`
+- `rearm()` が 0 回
+
+## UT-SCV-044 撮影を始められない発火は結果を送らず、rearm() で監視に戻す
+
+- **ID**: UT-SCV-044
+- **観点**: 条件分岐
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+発火したとき、手動撮影の保存中、またはカメラ停止直後（`imageCapture == null`）で撮影を始められなかった場合、利用者が頼んだものではないため結果イベントを送らず、`saving` も送らず、`FrameAnalyzer.rearm()` を呼ぶことを確認する（コードレビュー [中]）。
+
+### 前提条件
+
+- 開始済み。`FrameAnalyzer.rearm` を記録
+- A: 手動撮影（`takePhoto`）が保存中（`capturer.capture` が保留）
+- B: `imageCapture = null`
+
+### 入力
+
+- `onFire(TargetHit("cat", 0.9f))` → `idle`
+
+### 期待結果
+
+- A・B とも: `capturer.capture` が追加で呼ばれない（A は手動分の 1 回のみ、B は 0 回）
+- A・B とも: `onCaptureResult`（自動分）が出ない。`onAutoCaptureStatus(saving)` が出ない
+- A・B とも: `rearm()` が 1 回
+- A: 手動撮影の保存はそのまま続き、完了すると手動の結果（`trigger="manual"`）が 1 回だけ出る
+
+## UT-SCV-045 自動撮影の保存中に手動撮影を押すと、手動の失敗として結果を返す
+
+- **ID**: UT-SCV-045
+- **観点**: 条件分岐
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+同時に保存できるのは 1 枚だけ。自動撮影の保存中に `takePhoto` が呼ばれたら、既存の規約（UT-SCV-002）どおり `E_CAPTURE_FAILED` を 1 回返し、`trigger="manual"`・`label=null` が付くことと、自動撮影の保存は続くことを確認する。
+
+### 前提条件
+
+- 自動撮影の保存中（`capturer.capture` が保留）
+
+### 入力
+
+- `view.takePhoto()`
+
+### 期待結果
+
+- `onCaptureResult` が 1 回: `ok=false`、`errorCode="E_CAPTURE_FAILED"`、`trigger="manual"`、`label=null`
+- `capturer.capture` は自動分の 1 回のまま
+- 自動撮影の保存を完了すると、自動の結果（`trigger="auto"`）が出る
+
+## UT-SCV-046 保存中は analyzer が busy を見る（保存の完了・失敗・取り消しで解除）
+
+- **ID**: UT-SCV-046
+- **観点**: 状態遷移
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`FrameAnalyzer` に渡す `isBusy` が、手動・自動どちらの保存中も true で、完了・失敗・想定外の例外のいずれでも false に戻ることを確認する（保存中は解析を止めるため。コードレビュー [中]）。
+
+### 前提条件
+
+- 開始済み。analyzer の生成引数から `isBusy` を捕捉する
+
+### 入力
+
+- 手動撮影の保存を開始 → 完了、手動撮影が失敗（`Failed`）、`capturer.capture` が想定外の例外、自動撮影の保存を開始 → 完了
+
+### 期待結果
+
+- 各保存の開始から終了まで `isBusy() == true`、終了後は `false`
+- 保存が始まる前も `false`
+
+## UT-SCV-047 release 後は自動撮影の結果・状態イベントを送らない
+
+- **ID**: UT-SCV-047
+- **観点**: 非同期処理
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+自動撮影の保存中にビューを破棄したら、撮影の取り消しにより結果・状態のイベントが出ないことを確認する（UT-SCV-006 の自動撮影版）。
+
+### 前提条件
+
+- 自動撮影の保存中（`capturer.capture` が保留）
+
+### 入力
+
+- `view.release()` → 保存を完了 → `advanceUntilIdle`
+
+### 期待結果
+
+- `onCaptureResult` が出ない。`onAutoCaptureStatus` も出ない
+
+### 3-12. ImageAnalysis のバインド
+
+## UT-SCV-048 バインド時に Preview・ImageCapture・ImageAnalysis を一緒にバインドし、条件がそろっていれば analyzer を開始する
+
+- **ID**: UT-SCV-048
+- **観点**: 正常値
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+ImageAnalysis は自動撮影のオン・オフによらず常にバインドされる（再バインドによるプレビューの途切れを避ける。設計書 6-5）。バインドの完了前に `autoCapture` とラベルが設定されていた場合は、バインド完了で analyzer が開始することを確認する。
+
+### 前提条件
+
+- 1 章のカメラ準備完了の再現（`provider`・`camera`・`cameraStateLive`・Activity）。`ImageAnalysis.Builder` は `mockkConstructor` で差し替え、`build()` がモックの `ImageAnalysis` を返す（差し替えが JVM でできなければ、このケースは `android-instrumented` に移す）
+- A: `setAutoCapture(true)` と `setTargetLabels({"cat"})` を先に設定。B: 何も設定しない
+
+### 入力
+
+- `setActive(true)` → `idle`
+
+### 期待結果
+
+- 両方で `provider.bindToLifecycle` が、Preview・ImageCapture・ImageAnalysis の 3 つのユースケースで 1 回
+- A: バインド後に `setAnalyzer` が 1 回。B: `setAnalyzer` は呼ばれない（その後 `setAutoCapture(true)` と `setTargetLabels` で開始する）
+- 自動撮影のオン・オフを切り替えても `bindToLifecycle` / `unbindAll` が増えない
+
+## UT-SCV-049 バインドに失敗したときは analyzer を開始しない
+
+- **ID**: UT-SCV-049
+- **観点**: 例外ハンドリング
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`bindToLifecycle` が例外を投げ、`imageAnalysis` が null に戻った状態で、`autoCapture` / ラベルを設定しても analyzer が開始せず、例外にならないことを確認する（UT-SCV-009 の自動撮影版）。
+
+### 前提条件
+
+- `bindToLifecycle` が例外を投げる
+
+### 入力
+
+- `setActive(true)` → `idle` → `setAutoCapture(true)` → `setTargetLabels({"cat"})`
+
+### 期待結果
+
+- `onCameraError`（`E_CAMERA_UNAVAILABLE`）が 1 回
+- `setAnalyzer` が呼ばれない。`onAutoCaptureStatus` が出ない
+
+## UT-SCV-050 再バインドでは、古い ImageAnalysis から外し、新しい ImageAnalysis に新しい analyzer を設定する
+
+- **ID**: UT-SCV-050
+- **観点**: 状態遷移
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+タブを離れて戻る（`setActive(false)` → `true`）とき、`unbind` が `imageAnalysis` を null にする前に analyzer を止め、再バインドで作られた新しい `ImageAnalysis` に新しい analyzer が設定されることを確認する。
+
+### 前提条件
+
+- UT-SCV-048 の再現。`autoCapture=true`、ラベル設定済み、開始済み
+
+### 入力
+
+- `setActive(false)` → `idle` → `setActive(true)` → `idle`（2 回目の `bindToLifecycle` は新しい `ImageAnalysis` のモックを使う）
+
+### 期待結果
+
+- 1 つ目の `ImageAnalysis` の `clearAnalyzer()` が 1 回、1 回目のモデルが閉じられる
+- 2 つ目の `ImageAnalysis` に `setAnalyzer` が 1 回（別の analyzer インスタンス）
+- `off` が 1 回（停止時）。再開後に `loading` を analyzer から受けると通知される
+
+### 3-13. イベントのデータ（CaptureResultEvent / AutoCaptureStatusEvent）と Manager
+
+## UT-SCV-051 CaptureResultEvent は trigger と label を持つ
+
+- **ID**: UT-SCV-051
+- **観点**: 出力の正確性
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`onCaptureResult` のデータ（Codegen の `CaptureResult`）に、手動・自動の別と自動撮影のラベルが入ることを確認する。成功・失敗の既存の項目も維持される。
+
+### 前提条件
+
+- `Arguments.createMap()` を記録用のフェイクに差し替え
+
+### 入力
+
+- `CaptureResultEvent(1, 42, outcome, trigger)` の `getEventData()` を次の 4 通りで取る（`it.each` 相当）
+  - A: `Saved("SNAP_20261220_101500.jpg")`、`CaptureTrigger.Manual`
+  - B: `Failed(E_CAPTURE_FAILED)`、`CaptureTrigger.Manual`
+  - C: `Saved("SNAP_20261220_101500.jpg")`、`CaptureTrigger.Auto("cat")`
+  - D: `Failed(FOLDER_PERMISSION_LOST)`、`CaptureTrigger.Auto("日本語 ラベル")`
+
+### 期待結果
+
+- A: `ok=true`、`fileName` 文字列、`errorCode` は null、`trigger="manual"`、`label` は null（`putNull`）
+- B: `ok=false`、`fileName` は null、`errorCode="E_CAPTURE_FAILED"`、`trigger="manual"`、`label` は null
+- C: `ok=true`、`trigger="auto"`、`label="cat"`
+- D: `ok=false`、`errorCode="FOLDER_PERMISSION_LOST"`、`trigger="auto"`、`label="日本語 ラベル"`（文字化けなし）
+- イベント名は `topCaptureResult`。キーは `ok`・`fileName`・`errorCode`・`trigger`・`label` の 5 つだけ
+
+## UT-SCV-052 AutoCaptureStatusEvent のデータと、イベント名
+
+- **ID**: UT-SCV-052
+- **観点**: 出力の正確性
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`onAutoCaptureStatus` のデータ（`state`、`errorCode`）とイベント名を確認する。`errorCode` が null のときは `putNull`、あるときは文字列。
+
+### 前提条件
+
+- `Arguments.createMap()` を記録用のフェイクに差し替え
+
+### 入力
+
+- `AutoCaptureStatusEvent(1, 42, state, errorCode)` を、`("off", null)`、`("loading", null)`、`("watching", null)`、`("waiting", null)`、`("saving", null)`、`("error", "MODEL_INVALID")` で作り、`getEventData()` と `getEventName()` を取る
+
+### 期待結果
+
+- イベント名が `topAutoCaptureStatus`
+- `state` が入力と同じ文字列。`errorCode` は `error` だけ `"MODEL_INVALID"` の文字列、ほかは null（`putNull`）
+- キーは `state`・`errorCode` の 2 つだけ（Codegen の `AutoCaptureStatus` と一致）
+
+## UT-SCV-053 Manager の登録イベントに onAutoCaptureStatus が含まれる
+
+- **ID**: UT-SCV-053
+- **観点**: 出力の正確性
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`getExportedCustomDirectEventTypeConstants()` が 4 件（`topCaptureResult → onCaptureResult`、`topCameraError → onCameraError`、`topCameraReadyChange → onCameraReadyChange`、`topAutoCaptureStatus → onAutoCaptureStatus`）を返し、キー同士が衝突しないことを確認する。UT-SCV-013（3 件）を置き換える。
+
+### 前提条件
+
+- なし
+
+### 入力
+
+- `SnapCameraViewManager().getExportedCustomDirectEventTypeConstants()`
+
+### 期待結果
+
+- 4 件。各値が `mapOf("registrationName" to "<on...>")`
+- `AutoCaptureStatusEvent.NAME == "topAutoCaptureStatus"`
+
+## UT-SCV-054 Manager の autoCapture・threshold の props はビューに委譲し、既定値を持つ
+
+- **ID**: UT-SCV-054
+- **観点**: 正常値
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`setAutoCapture`・`setThreshold` が `SnapCameraView` に委譲されること（`view` は MockK）と、`@ReactProp` の既定値（`autoCapture = false`、`threshold = 0.5f`。Codegen 仕様の既定と同じ）を確認する。
+
+### 前提条件
+
+- `view` は MockK の `SnapCameraView`
+
+### 入力
+
+- `manager.setAutoCapture(view, true)`、`manager.setThreshold(view, 0.7f)`
+- リフレクションで `@ReactProp` の `name` と `defaultBoolean` / `defaultFloat` を読む
+
+### 期待結果
+
+- `view.setAutoCapture(true)`、`view.setThreshold(0.7f)` が各 1 回
+- プロパティ名 `autoCapture`（既定 false）、`threshold`（既定 0.5f）、`targetLabels`
+
+## UT-SCV-055 Manager の targetLabels は文字列だけを集合にしてビューに渡す
+
+- **ID**: UT-SCV-055
+- **観点**: 異常値
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`ReadableArray` を `Set<String>` に変換するときの扱いを確認する（文字列以外・null・重複・空）。
+
+### 前提条件
+
+- `ReadableArray` は `JavaOnlyArray` か、`size` / `getType` / `getString` を持つフェイク
+- `view` は MockK
+
+### 入力
+
+- A: `["cat","dog"]`
+- B: `["cat", 1, null, true, "dog"]`（文字列以外が混ざる）
+- C: `["cat","cat"]`
+- D: `[]`
+- E: `null`（prop を未設定に戻したとき）
+- F: `["猫", ""]`
+
+### 期待結果
+
+- `view.setTargetLabels` に渡る集合が、A: `{"cat","dog"}`、B: `{"cat","dog"}`、C: `{"cat"}`、D・E: 空集合、F: `{"猫", ""}`（空文字も値としては通す。保存時にネイティブが一覧にないものを捨てる）
+- A の集合の順序は入力の順（`LinkedHashSet`）
+- いずれも例外なし

@@ -3,6 +3,7 @@
  * source of truth; this file only adds the narrower unions JS code relies on.
  */
 export type {
+  AutoCaptureSettings,
   BatchStatus,
   ConnectionResult,
   FieldError,
@@ -24,3 +25,6 @@ export type SettingsField =
   | 'basePrefix'
   | 'identityPoolId'
   | 'confidenceThreshold';
+
+/** AutoCaptureStatus.state values sent by SnapCameraView (O-05). */
+export type AutoCaptureState = 'off' | 'loading' | 'watching' | 'waiting' | 'saving' | 'error';

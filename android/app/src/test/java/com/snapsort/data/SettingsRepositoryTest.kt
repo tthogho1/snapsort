@@ -349,4 +349,184 @@ class SettingsRepositoryTest {
                 assertEquals(name, s.targetFolderName, "UT-SET-015")
             }
         }
+
+    // ---- auto-capture settings (O-05, 2026-12-20) ----
+
+    private val stdAuto = AutoCaptureSettings(enabled = true, labels = setOf("dog", "cat"))
+
+    private fun awaitCondition(
+        label: String,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (System.nanoTime() < deadline) {
+            if (condition()) return
+            Thread.sleep(10)
+        }
+        throw AssertionError("timeout waiting for $label")
+    }
+
+    @Test
+    fun `UT-SET-016 何も保存していないときは、オフ・ラベルなしを返す`() =
+        runTest {
+            val empty = AutoCaptureSettings(enabled = false, labels = emptySet())
+            assertEquals(empty, repo.currentAutoCapture(), "UT-SET-016 A current")
+            assertEquals(empty, repo.autoCapture.first(), "UT-SET-016 A flow")
+
+            repo.saveS3(std)
+            repo.saveTargetFolder("content://tree/photos", "photos")
+            assertEquals(empty, repo.currentAutoCapture(), "UT-SET-016 B current")
+            assertEquals(empty, repo.autoCapture.first(), "UT-SET-016 B flow")
+        }
+
+    @Test
+    fun `UT-SET-017 saveAutoCapture で保存した設定を、同じ内容で読み出せる`() =
+        runTest {
+            repo.saveAutoCapture(AutoCaptureSettings(true, setOf("dog", "cat")))
+
+            val r = repo.currentAutoCapture()
+
+            assertTrue(r.enabled, "UT-SET-017 enabled")
+            assertEquals(setOf("dog", "cat"), r.labels, "UT-SET-017 labels")
+        }
+
+    @Test
+    fun `UT-SET-018 上書きできる（オン→オフ、ラベルの置き換え、空にする）`() =
+        runTest {
+            val cases =
+                mapOf(
+                    "A" to AutoCaptureSettings(false, setOf("dog", "cat")),
+                    "B" to AutoCaptureSettings(true, setOf("person")),
+                    "C" to AutoCaptureSettings(false, emptySet()),
+                )
+            for ((label, next) in cases) {
+                repo.saveAutoCapture(stdAuto)
+                repo.saveAutoCapture(next)
+                assertEquals(next, repo.currentAutoCapture(), "UT-SET-018 $label")
+            }
+        }
+
+    @Test
+    fun `UT-SET-019 キー名と型が詳細設計 4-2 のとおりに固定されている`() =
+        runTest {
+            val keyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                val store = PreferenceDataStoreFactory.create(scope = keyScope) { File(dir, "auto-keys.preferences_pb") }
+                SettingsRepository(store).saveAutoCapture(stdAuto)
+
+                val prefs = store.data.first()
+
+                assertEquals(true, prefs[androidx.datastore.preferences.core.booleanPreferencesKey("auto_capture_enabled")], "UT-SET-019 enabled")
+                assertEquals(
+                    setOf("dog", "cat"),
+                    prefs[androidx.datastore.preferences.core.stringSetPreferencesKey("auto_capture_labels")],
+                    "UT-SET-019 labels",
+                )
+            } finally {
+                keyScope.cancel()
+            }
+        }
+
+    @Test
+    fun `UT-SET-020 自動撮影の設定は、S3 設定・フォルダ・ゲスト ID と互いに影響しない`() =
+        runTest {
+            repo.saveS3(std)
+            repo.saveTargetFolder("content://tree/photos", "photos")
+            repo.saveCognitoIdentityId(guest)
+            repo.saveAutoCapture(stdAuto)
+
+            // A: saving auto-capture leaves the other settings alone
+            val before = repo.current()
+            repo.saveAutoCapture(AutoCaptureSettings(false, setOf("cat")))
+            val after = repo.current()
+            assertEquals(before, after, "UT-SET-020 A")
+            assertEquals(before.isComplete, after.isComplete, "UT-SET-020 A isComplete")
+            assertEquals(AutoCaptureSettings(false, setOf("cat")), repo.currentAutoCapture(), "UT-SET-020 A auto")
+
+            // B: the other saves leave auto-capture alone (including the guest ID cleared by a new pool)
+            repo.saveAutoCapture(stdAuto)
+            repo.saveS3(std.copy(identityPoolId = otherPool))
+            repo.saveTargetFolder("content://tree/other", "other")
+            repo.clearCognitoIdentityId()
+            assertEquals(stdAuto, repo.currentAutoCapture(), "UT-SET-020 B")
+        }
+
+    @Test
+    fun `UT-SET-021 enabled と labels は 1 回の書き込みで同時に変わる`() =
+        runTest {
+            repo.saveAutoCapture(AutoCaptureSettings(false, setOf("dog")))
+            val values = java.util.concurrent.CopyOnWriteArrayList<AutoCaptureSettings>()
+            val job = scope.launch(Dispatchers.Unconfined) { repo.autoCapture.collect { values.add(it) } }
+            awaitCondition("initial value") { values.isNotEmpty() }
+
+            repo.saveAutoCapture(AutoCaptureSettings(true, setOf("cat")))
+            awaitCondition("new value") { values.lastOrNull() == AutoCaptureSettings(true, setOf("cat")) }
+            job.cancel()
+
+            assertEquals(
+                listOf(AutoCaptureSettings(false, setOf("dog")), AutoCaptureSettings(true, setOf("cat"))),
+                values.toList(),
+                "UT-SET-021",
+            )
+        }
+
+    @Test
+    fun `UT-SET-022 autoCapture の Flow は保存のたびに最新の値を流す`() =
+        runTest {
+            val values = java.util.concurrent.CopyOnWriteArrayList<AutoCaptureSettings>()
+            val job = scope.launch(Dispatchers.Unconfined) { repo.autoCapture.collect { values.add(it) } }
+            awaitCondition("default") { values.lastOrNull() == AutoCaptureSettings() }
+
+            repo.saveAutoCapture(AutoCaptureSettings(true, setOf("dog")))
+            awaitCondition("first save") { values.lastOrNull() == AutoCaptureSettings(true, setOf("dog")) }
+            repo.saveAutoCapture(AutoCaptureSettings(true, setOf("dog")))
+            repo.saveAutoCapture(AutoCaptureSettings(false, setOf("dog")))
+            awaitCondition("third save") { values.lastOrNull() == AutoCaptureSettings(false, setOf("dog")) }
+            job.cancel()
+
+            assertEquals(AutoCaptureSettings(false, setOf("dog")), values.last(), "UT-SET-022 last")
+            assertEquals(
+                listOf(
+                    AutoCaptureSettings(),
+                    AutoCaptureSettings(true, setOf("dog")),
+                    AutoCaptureSettings(false, setOf("dog")),
+                ),
+                values.toList().distinctUntilChangedList(),
+                "UT-SET-022 sequence",
+            )
+        }
+
+    private fun <T> List<T>.distinctUntilChangedList(): List<T> = fold(mutableListOf()) { acc, v -> if (acc.lastOrNull() != v) acc.add(v); acc }
+
+    @Test
+    fun `UT-SET-023 別のインスタンスでも同じファイルから同じ値を読める`() =
+        runTest {
+            repo.saveAutoCapture(stdAuto)
+
+            scope.coroutineContext[Job]!!.cancelAndJoin()
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            repo = SettingsRepository(PreferenceDataStoreFactory.create(scope = scope) { File(dir, "settings.preferences_pb") })
+
+            assertEquals(AutoCaptureSettings(true, setOf("dog", "cat")), repo.currentAutoCapture(), "UT-SET-023")
+        }
+
+    @Test
+    fun `UT-SET-024 日本語・空白・記号を含むラベルと、80 件のラベルを保存できる`() =
+        runTest {
+            val cocoNames =
+                (
+                    "person bicycle car motorcycle airplane bus train truck boat traffic_light fire_hydrant stop_sign parking_meter bench " +
+                        "bird cat dog horse sheep cow elephant bear zebra giraffe backpack umbrella handbag tie suitcase frisbee skis " +
+                        "snowboard sports_ball kite baseball_bat baseball_glove skateboard surfboard tennis_racket bottle wine_glass cup " +
+                        "fork knife spoon bowl banana apple sandwich orange broccoli carrot hot_dog pizza donut cake chair couch " +
+                        "potted_plant bed dining_table toilet tv laptop mouse remote keyboard cell_phone microwave oven toaster sink " +
+                        "refrigerator book clock vase scissors teddy_bear hair_drier toothbrush"
+                ).split(" ").map { it.replace('_', ' ') }.toSet()
+            assertEquals(80, cocoNames.size, "UT-SET-024 fixture size")
+
+            for ((label, labels) in listOf("A" to setOf("猫", "traffic light", "a,b", "🐱"), "B" to cocoNames)) {
+                repo.saveAutoCapture(AutoCaptureSettings(true, labels))
+                assertEquals(labels, repo.currentAutoCapture().labels, "UT-SET-024 $label")
+            }
+        }
 }

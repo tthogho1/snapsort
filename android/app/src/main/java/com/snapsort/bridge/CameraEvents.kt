@@ -5,11 +5,23 @@ import com.facebook.react.bridge.WritableMap
 import com.facebook.react.uimanager.events.Event
 import com.snapsort.camera.CaptureOutcome
 
+/** What started a capture: the shutter (`takePhoto`) or auto-capture (O-05) with its target. */
+internal sealed class CaptureTrigger(
+    val js: String,
+) {
+    object Manual : CaptureTrigger("manual")
+
+    class Auto(
+        val label: String,
+    ) : CaptureTrigger("auto")
+}
+
 /** `onCaptureResult` (basic-design 3-2 `CaptureResult`). */
 internal class CaptureResultEvent(
     surfaceId: Int,
     viewTag: Int,
     private val outcome: CaptureOutcome,
+    private val trigger: CaptureTrigger,
 ) : Event<CaptureResultEvent>(surfaceId, viewTag) {
     override fun getEventName() = NAME
 
@@ -28,6 +40,8 @@ internal class CaptureResultEvent(
                     putString("errorCode", outcome.errorCode.code)
                 }
             }
+            putString("trigger", trigger.js)
+            if (trigger is CaptureTrigger.Auto) putString("label", trigger.label) else putNull("label")
         }
 
     companion object {
@@ -70,5 +84,25 @@ internal class CameraReadyChangeEvent(
 
     companion object {
         const val NAME = "topCameraReadyChange"
+    }
+}
+
+/** `onAutoCaptureStatus`: the auto-capture state changed (O-05). */
+internal class AutoCaptureStatusEvent(
+    surfaceId: Int,
+    viewTag: Int,
+    private val state: String,
+    private val errorCode: String?,
+) : Event<AutoCaptureStatusEvent>(surfaceId, viewTag) {
+    override fun getEventName() = NAME
+
+    override fun getEventData(): WritableMap =
+        Arguments.createMap().apply {
+            putString("state", state)
+            if (errorCode != null) putString("errorCode", errorCode) else putNull("errorCode")
+        }
+
+    companion object {
+        const val NAME = "topAutoCaptureStatus"
     }
 }

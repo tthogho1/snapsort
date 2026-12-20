@@ -23,6 +23,7 @@ import com.snapsort.common.AppLogger
 import com.snapsort.common.Clock
 import com.snapsort.common.ServiceLocator
 import com.snapsort.data.AppDatabase
+import com.snapsort.data.AutoCaptureSettings
 import com.snapsort.data.BatchRunDao
 import com.snapsort.data.BatchRunEntity
 import com.snapsort.data.RunState
@@ -1166,5 +1167,263 @@ class SnapSortModuleTest {
         verify(exactly = 1, timeout = 5000) { p2.resolve("run-1") }
         waitUntil("progress event") { env.events.size >= 1 }
         assertEquals("UT-MOD-048 event name", "onBatchProgress", env.events[0].first)
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // 2026-12-20 (O-05): getModelLabels / getAutoCaptureSettings / saveAutoCaptureSettings (UT-MOD-049..060)
+    // Model labels come from the mocked assets (person, bicycle, car, dog, cat); settings are a MockK repository.
+    // ------------------------------------------------------------------------------------------
+
+    private val modelLabelList = listOf("person", "bicycle", "car", "dog", "cat")
+
+    private fun assetsOf(
+        files: Map<String, ByteArray>,
+        openError: Throwable? = null,
+    ): AssetManager {
+        val am = mockk<AssetManager>()
+        every { am.open(any<String>()) } answers {
+            val name = firstArg<String>()
+            if (openError != null) throw openError
+            ByteArrayInputStream(files[name] ?: throw FileNotFoundException(name))
+        }
+        return am
+    }
+
+    private fun autoFiles(labels: List<String> = modelLabelList): Map<String, ByteArray> =
+        mapOf(
+            "models/model.json" to modelJson.toByteArray(),
+            "models/labels.txt" to labels.joinToString("\n", postfix = "\n").toByteArray(),
+        )
+
+    /** An [Env] whose assets hold the 5-label model (or [files] / [openError]). */
+    private fun autoEnv(
+        files: Map<String, ByteArray> = autoFiles(),
+        openError: Throwable? = null,
+    ): Env {
+        every { Arguments.fromList(any()) } answers { JavaOnlyArray.from(firstArg<List<*>>()) }
+        return Env().also { every { it.ctx.assets } returns assetsOf(files, openError) }
+    }
+
+    private fun labelsInput(
+        enabled: Boolean?,
+        labels: List<Any?>?,
+    ): ReadableMap =
+        JavaOnlyMap().apply {
+            if (enabled != null) putBoolean("enabled", enabled)
+            if (labels != null) putArray("labels", JavaOnlyArray.from(labels))
+        }
+
+    private fun settledAuto(promise: Promise): Pair<Any?, List<Any?>> {
+        val store = expectResolved(promise)
+        return store["enabled"] to (store["labels"] as JavaOnlyArray).toArrayList()
+    }
+
+    @Test
+    fun `UT-MOD-049 getModelLabels はモデルのラベルをクラス ID の順に resolve する`() {
+        val env = autoEnv()
+        val p = env.promise()
+
+        env.module.getModelLabels(p)
+
+        val arg = slot<Any>()
+        verify(exactly = 1, timeout = 5000) { p.resolve(capture(arg)) }
+        assertEquals("UT-MOD-049", modelLabelList, (arg.captured as JavaOnlyArray).toArrayList())
+        verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+    }
+
+    @Test
+    fun `UT-MOD-050 getModelLabels はモデルが不正なら MODEL_INVALID で reject する`() {
+        val a = autoEnv(files = mapOf("models/model.json" to modelJson.toByteArray(), "models/labels.txt" to ByteArray(0)))
+        val pa = a.promise()
+        a.module.getModelLabels(pa)
+        val (_, ex) = expectRejected("UT-MOD-050 A", pa, "MODEL_INVALID")
+        assertTrue("UT-MOD-050 A throwable", ex is AppException)
+
+        val b = autoEnv(openError = IllegalStateException("boom"))
+        val pb = b.promise()
+        b.module.getModelLabels(pb)
+        expectRejected("UT-MOD-050 B", pb, "E_UNEXPECTED")
+    }
+
+    @Test
+    fun `UT-MOD-051 getAutoCaptureSettings は保存済みの設定を、ラベルをモデルの順にして resolve する`() {
+        val env = autoEnv()
+        coEvery { env.settings.currentAutoCapture() } returns AutoCaptureSettings(true, linkedSetOf("cat", "dog"))
+        val p = env.promise()
+
+        env.module.getAutoCaptureSettings(p)
+
+        val (enabled, labels) = settledAuto(p)
+        assertEquals("UT-MOD-051 enabled", true, enabled)
+        assertEquals("UT-MOD-051 labels", listOf("dog", "cat"), labels)
+    }
+
+    @Test
+    fun `UT-MOD-052 getAutoCaptureSettings はモデルにないラベルを除く（保存し直しはしない）`() {
+        val a = autoEnv()
+        coEvery { a.settings.currentAutoCapture() } returns AutoCaptureSettings(true, setOf("giraffe", "dog"))
+        val pa = a.promise()
+        a.module.getAutoCaptureSettings(pa)
+        val (enabledA, labelsA) = settledAuto(pa)
+        assertEquals("UT-MOD-052 A enabled", true, enabledA)
+        assertEquals("UT-MOD-052 A labels", listOf("dog"), labelsA)
+        coVerify(exactly = 0) { a.settings.saveAutoCapture(any()) }
+
+        val b = autoEnv()
+        coEvery { b.settings.currentAutoCapture() } returns AutoCaptureSettings(true, setOf("giraffe"))
+        val pb = b.promise()
+        b.module.getAutoCaptureSettings(pb)
+        val (enabledB, labelsB) = settledAuto(pb)
+        assertEquals("UT-MOD-052 B enabled", true, enabledB)
+        assertEquals("UT-MOD-052 B labels", emptyList<Any?>(), labelsB)
+        coVerify(exactly = 0) { b.settings.saveAutoCapture(any()) }
+    }
+
+    @Test
+    fun `UT-MOD-053 何も保存していないときは enabled false と空の labels を resolve する`() {
+        val env = autoEnv()
+        coEvery { env.settings.currentAutoCapture() } returns AutoCaptureSettings()
+        val p = env.promise()
+
+        env.module.getAutoCaptureSettings(p)
+
+        val (enabled, labels) = settledAuto(p)
+        assertEquals("UT-MOD-053 enabled", false, enabled)
+        assertEquals("UT-MOD-053 labels", emptyList<Any?>(), labels)
+    }
+
+    @Test
+    fun `UT-MOD-054 getAutoCaptureSettings の失敗は reject する`() {
+        val a = autoEnv()
+        coEvery { a.settings.currentAutoCapture() } throws IOException("read failed")
+        val pa = a.promise()
+        a.module.getAutoCaptureSettings(pa)
+        expectRejected("UT-MOD-054 A", pa, "E_UNEXPECTED")
+
+        val b = autoEnv(files = emptyMap())
+        coEvery { b.settings.currentAutoCapture() } returns AutoCaptureSettings(true, setOf("dog"))
+        val pb = b.promise()
+        b.module.getAutoCaptureSettings(pb)
+        expectRejected("UT-MOD-054 B", pb, "MODEL_INVALID")
+    }
+
+    @Test
+    fun `UT-MOD-055 saveAutoCaptureSettings は保存して、保存した値を resolve する`() {
+        val env = autoEnv()
+        val p = env.promise()
+
+        env.module.saveAutoCaptureSettings(labelsInput(true, listOf("dog", "cat")), p)
+
+        val (enabled, labels) = settledAuto(p)
+        assertEquals("UT-MOD-055 enabled", true, enabled)
+        assertEquals("UT-MOD-055 labels", listOf("dog", "cat"), labels)
+        coVerify(exactly = 1) { env.settings.saveAutoCapture(AutoCaptureSettings(true, setOf("dog", "cat"))) }
+    }
+
+    @Test
+    fun `UT-MOD-056 saveAutoCaptureSettings はモデルにないラベルを捨て、モデルの順にして保存・返却する`() {
+        data class Case(
+            val name: String,
+            val enabled: Boolean,
+            val labels: List<String>,
+            val expected: List<String>,
+        )
+        val cases =
+            listOf(
+                Case("A", true, listOf("cat", "giraffe", "dog", "dog"), listOf("dog", "cat")),
+                Case("B", true, listOf("Cat", "DOG"), emptyList()),
+                Case("C", true, listOf("giraffe", "zebra"), emptyList()),
+                Case("D", false, emptyList(), emptyList()),
+            )
+        for (c in cases) {
+            val env = autoEnv()
+            val p = env.promise()
+
+            env.module.saveAutoCaptureSettings(labelsInput(c.enabled, c.labels), p)
+
+            val (enabled, labels) = settledAuto(p)
+            assertEquals("UT-MOD-056 ${c.name} enabled", c.enabled, enabled)
+            assertEquals("UT-MOD-056 ${c.name} labels", c.expected, labels)
+            coVerify(exactly = 1) { env.settings.saveAutoCapture(AutoCaptureSettings(c.enabled, c.expected.toSet())) }
+        }
+    }
+
+    @Test
+    fun `UT-MOD-057 saveAutoCaptureSettings は入力の欠け・null を オフ・ラベルなし として扱う`() {
+        val inputs =
+            mapOf(
+                "A" to JavaOnlyMap(),
+                "B" to JavaOnlyMap().apply {
+                    putNull("enabled")
+                    putNull("labels")
+                },
+            )
+        for ((name, input) in inputs) {
+            val env = autoEnv()
+            val p = env.promise()
+            env.module.saveAutoCaptureSettings(input, p)
+            val (enabled, labels) = settledAuto(p)
+            assertEquals("UT-MOD-057 $name enabled", false, enabled)
+            assertEquals("UT-MOD-057 $name labels", emptyList<Any?>(), labels)
+            coVerify(exactly = 1) { env.settings.saveAutoCapture(AutoCaptureSettings(false, emptySet())) }
+        }
+
+        val env = autoEnv()
+        val p = env.promise()
+        env.module.saveAutoCaptureSettings(labelsInput(true, listOf("dog", 1, null)), p)
+        assertEquals("UT-MOD-057 C labels", listOf("dog"), settledAuto(p).second)
+    }
+
+    @Test
+    fun `UT-MOD-058 saveAutoCaptureSettings の保存失敗は E_UNEXPECTED で reject し、成功を返さない`() {
+        val a = autoEnv()
+        coEvery { a.settings.saveAutoCapture(any()) } throws IOException("disk full")
+        val pa = a.promise()
+        a.module.saveAutoCaptureSettings(labelsInput(true, listOf("dog")), pa)
+        expectRejected("UT-MOD-058 A", pa, "E_UNEXPECTED")
+        verify(exactly = 0) { pa.resolve(any()) }
+
+        val b = autoEnv(files = emptyMap())
+        val pb = b.promise()
+        b.module.saveAutoCaptureSettings(labelsInput(true, listOf("dog")), pb)
+        expectRejected("UT-MOD-058 B", pb, "MODEL_INVALID")
+        coVerify(exactly = 0) { b.settings.saveAutoCapture(any()) }
+    }
+
+    @Test
+    fun `UT-MOD-059 一括処理の実行中でも自動撮影の設定は保存できる`() {
+        val env = autoEnv()
+        coEvery { env.scheduler.isActive() } returns true
+        coEvery { env.dao.latest() } returns row(RunState.RUNNING)
+        coEvery { env.settings.currentAutoCapture() } returns AutoCaptureSettings(true, setOf("dog"))
+        val save = env.promise()
+        val get = env.promise()
+
+        env.module.saveAutoCaptureSettings(labelsInput(true, listOf("dog")), save)
+        env.module.getAutoCaptureSettings(get)
+
+        verify(exactly = 1, timeout = 5000) { save.resolve(any()) }
+        verify(exactly = 1, timeout = 5000) { get.resolve(any()) }
+        verify(exactly = 0) { save.reject(any<String>(), any<String>(), any<Throwable>()) }
+        verify(exactly = 0) { get.reject(any<String>(), any<String>(), any<Throwable>()) }
+        coVerify(exactly = 0) { env.scheduler.isActive() }
+        coVerify(exactly = 0) { env.dao.latest() }
+    }
+
+    @Test
+    fun `UT-MOD-060 続けて呼んでも、それぞれ独立して 1 回ずつ決着する`() {
+        val env = autoEnv()
+        val p1 = env.promise()
+        val p2 = env.promise()
+
+        env.module.saveAutoCaptureSettings(labelsInput(true, listOf("dog")), p1)
+        env.module.saveAutoCaptureSettings(labelsInput(false, listOf("cat", "person")), p2)
+
+        val (enabled1, labels1) = settledAuto(p1)
+        val (enabled2, labels2) = settledAuto(p2)
+        assertEquals("UT-MOD-060 p1", true to listOf("dog"), enabled1 to labels1)
+        assertEquals("UT-MOD-060 p2", false to listOf("person", "cat"), enabled2 to labels2)
+        verify(exactly = 0) { p1.reject(any<String>(), any<String>(), any<Throwable>()) }
+        verify(exactly = 0) { p2.reject(any<String>(), any<String>(), any<Throwable>()) }
     }
 }

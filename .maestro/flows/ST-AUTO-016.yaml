@@ -1,0 +1,91 @@
+appId: com.snapsort
+name: ST-AUTO-016 対象とオン／オフは、アプリを終了して開き直しても残る
+tags:
+  - system
+  - auto-capture
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-016（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# しきい値は初期値 0.50。後始末（オフに戻す）はフロー内で行う。snap-files.sh expect 0（auto-run-case.sh が実行）。
+# アプリの終了は launchApp（既定で一度終了してから起動。clearState なし）で行う。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+
+# 手順 1-2: cat と dog を選んでオン
+# （仕様書の tv は一覧の 63 番目で、エミュレータではスクロールが届かないため、一覧の上の方の dog にしている）
+- runFlow:
+    file: ../subflows/auto-pick-label.yaml
+    env:
+      LABEL: cat
+- runFlow:
+    file: ../subflows/auto-pick-label.yaml
+    env:
+      LABEL: dog
+- assertVisible:
+    id: auto-capture-labels
+    text: "対象: cat, dog"
+- tapOn:
+    id: auto-capture-switch
+- assertVisible:
+    id: auto-capture-switch
+    checked: true
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-status
+      text: "自動撮影: (準備しています…|対象が写るのを待っています)"
+    timeout: 15000
+
+# 手順 3-5: 終了して開き直す。対象・スイッチ（オン）・状態の表示が残っている
+- stopApp
+- launchApp
+- runFlow: ../subflows/wait-ready.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+- assertVisible:
+    id: auto-capture-labels
+    text: "対象: cat, dog"
+- assertVisible:
+    id: auto-capture-switch
+    checked: true
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-status
+      text: "自動撮影: (準備しています…|対象が写るのを待っています)"
+    timeout: 15000
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-status
+      text: "自動撮影: 対象が写るのを待っています"
+    timeout: 15000
+- takeScreenshot: ST-AUTO-016_ON
+
+# 手順 6: オフにして、もう一度終了して開き直す。対象は残り、スイッチはオフ、状態の表示は出ない
+- tapOn:
+    id: auto-capture-switch
+- assertVisible:
+    id: auto-capture-switch
+    checked: false
+- extendedWaitUntil:
+    notVisible:
+      id: auto-capture-status
+    timeout: 5000
+- stopApp
+- launchApp
+- runFlow: ../subflows/wait-ready.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+- assertVisible:
+    id: auto-capture-labels
+    text: "対象: cat, dog"
+- assertVisible:
+    id: auto-capture-switch
+    checked: false
+- assertNotVisible:
+    id: auto-capture-status
+- assertNotVisible: "自動撮影の設定を保存できませんでした"
+- takeScreenshot: ST-AUTO-016_END

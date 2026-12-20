@@ -3,9 +3,11 @@ package com.snapsort.bridge
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.JavaOnlyArray
 import com.facebook.react.bridge.JavaOnlyMap
+import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.ReadableType
 import com.snapsort.batch.BatchStatus
+import com.snapsort.data.AutoCaptureSettings
 import com.snapsort.data.RunState
 import com.snapsort.data.Settings
 import com.snapsort.settings.FieldError
@@ -34,6 +36,7 @@ class MappersTest {
         mockkStatic(Arguments::class)
         every { Arguments.createMap() } answers { JavaOnlyMap() }
         every { Arguments.createArray() } answers { JavaOnlyArray() }
+        every { Arguments.fromList(any()) } answers { JavaOnlyArray.from(firstArg<List<*>>()) }
     }
 
     @After
@@ -282,5 +285,97 @@ class MappersTest {
             Mappers.iso(Instant.parse("2026-12-05T01:15:30Z").toEpochMilli(), tokyo),
         )
         assertEquals("UT-MAP-014 epoch", "1970-01-01T00:00:00Z", Mappers.iso(0, ZoneId.of("UTC")))
+    }
+
+    // ---- auto-capture settings (O-05, 2026-12-20) ----
+
+    private fun stringsOf(array: ReadableArray?): List<String> = (0 until array!!.size()).map { array.getString(it)!! }
+
+    private fun inputMap(
+        enabled: Boolean? = null,
+        labels: ReadableArray? = null,
+        enabledNull: Boolean = false,
+        labelsNull: Boolean = false,
+    ): JavaOnlyMap =
+        JavaOnlyMap().apply {
+            if (enabled != null) putBoolean("enabled", enabled)
+            if (enabledNull) putNull("enabled")
+            if (labels != null) putArray("labels", labels)
+            if (labelsNull) putNull("labels")
+        }
+
+    @Test
+    fun `UT-MAP-015 autoCapture は enabled と labels を JS の型どおりに写す`() {
+        val m = Mappers.autoCapture(AutoCaptureSettings(true, linkedSetOf("dog", "cat")))
+
+        assertEquals("UT-MAP-015 keys", setOf("enabled", "labels"), keys(m))
+        assertEquals("UT-MAP-015 enabled type", ReadableType.Boolean, m.getType("enabled"))
+        assertTrue("UT-MAP-015 enabled", m.getBoolean("enabled"))
+        assertEquals("UT-MAP-015 labels type", ReadableType.Array, m.getType("labels"))
+        assertEquals("UT-MAP-015 labels", listOf("dog", "cat"), stringsOf(m.getArray("labels")))
+    }
+
+    @Test
+    fun `UT-MAP-016 autoCapture は空のラベルを空の配列にし、オフを false にする`() {
+        val m = Mappers.autoCapture(AutoCaptureSettings())
+
+        assertFalse("UT-MAP-016 enabled", m.getBoolean("enabled"))
+        assertFalse("UT-MAP-016 labels not null", m.isNull("labels"))
+        assertEquals("UT-MAP-016 labels", 0, m.getArray("labels")!!.size())
+    }
+
+    @Test
+    fun `UT-MAP-017 autoCapture は日本語・空白・記号を含むラベルをそのまま渡す`() {
+        val labels = linkedSetOf("猫", "traffic light", "a,b", "🐱")
+
+        val m = Mappers.autoCapture(AutoCaptureSettings(true, labels))
+
+        assertEquals("UT-MAP-017", labels.toList(), stringsOf(m.getArray("labels")))
+    }
+
+    @Test
+    fun `UT-MAP-018 autoCaptureInput は JS の入力を AutoCaptureSettings に変換する`() {
+        val r = Mappers.autoCaptureInput(inputMap(true, JavaOnlyArray.of("dog", "cat")))
+
+        assertEquals("UT-MAP-018", AutoCaptureSettings(true, linkedSetOf("dog", "cat")), r)
+        assertEquals("UT-MAP-018 order", listOf("dog", "cat"), r.labels.toList())
+    }
+
+    @Test
+    fun `UT-MAP-019 autoCaptureInput はキーがない・null の項目を オフ・ラベルなし にする`() {
+        assertEquals("UT-MAP-019 A", AutoCaptureSettings(false, emptySet()), Mappers.autoCaptureInput(inputMap()))
+        assertEquals(
+            "UT-MAP-019 B",
+            AutoCaptureSettings(false, emptySet()),
+            Mappers.autoCaptureInput(inputMap(enabledNull = true, labelsNull = true)),
+        )
+        assertEquals("UT-MAP-019 C", AutoCaptureSettings(true, emptySet()), Mappers.autoCaptureInput(inputMap(enabled = true)))
+        assertEquals(
+            "UT-MAP-019 D",
+            AutoCaptureSettings(false, setOf("dog")),
+            Mappers.autoCaptureInput(inputMap(labels = JavaOnlyArray.of("dog"))),
+        )
+    }
+
+    @Test
+    fun `UT-MAP-020 autoCaptureInput は文字列でない要素を無視し、重複を 1 つにする`() {
+        val a = Mappers.autoCaptureInput(inputMap(true, JavaOnlyArray.of("dog", 1, null, true, "cat", JavaOnlyMap())))
+        assertEquals("UT-MAP-020 A", listOf("dog", "cat"), a.labels.toList())
+
+        val b = Mappers.autoCaptureInput(inputMap(true, JavaOnlyArray.of("dog", "dog", "cat", "dog")))
+        assertEquals("UT-MAP-020 B", listOf("dog", "cat"), b.labels.toList())
+
+        val c = Mappers.autoCaptureInput(inputMap(true, JavaOnlyArray.of("", "dog")))
+        assertEquals("UT-MAP-020 C", listOf("", "dog"), c.labels.toList())
+    }
+
+    @Test
+    fun `UT-MAP-021 autoCapture と autoCaptureInput は往復しても内容が変わらない`() {
+        val input = inputMap(true, JavaOnlyArray.of("dog", "cat", "猫"))
+
+        val m = Mappers.autoCapture(Mappers.autoCaptureInput(input))
+
+        assertTrue("UT-MAP-021 enabled", m.getBoolean("enabled"))
+        assertEquals("UT-MAP-021 labels", listOf("dog", "cat", "猫"), stringsOf(m.getArray("labels")))
     }
 }

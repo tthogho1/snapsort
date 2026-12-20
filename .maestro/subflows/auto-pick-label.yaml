@@ -1,0 +1,23 @@
+appId: com.snapsort
+---
+# カメラ画面で、自動撮影の対象に LABEL を 1 つだけ追加して「決定」する。入力: LABEL（例 cat）。
+# 前提: 「カメラ」タブを開いている。選択は追加（すでに選んでいるラベルは残る）。
+- runFlow: auto-open-picker.yaml
+- runFlow:
+    file: auto-toggle-label.yaml
+    env:
+      LABEL: ${LABEL}
+- assertVisible:
+    id: label-option-${LABEL}
+    checked: true
+- tapOn:
+    id: label-done
+- extendedWaitUntil:
+    notVisible:
+      id: label-filter
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-labels
+      text: ".*${LABEL}.*"
+    timeout: 10000

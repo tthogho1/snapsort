@@ -1,7 +1,7 @@
 # snapsort 基本設計書
 
 - 作成日: 2026-12-05
-- 版: 0.1（ドラフト）
+- 版: 0.2（2026-12-20: O-05 自動撮影を追加）
 - 入力資料: `docs/specs/requirements-definition.md`（承認済み）、`docs/ideas/idea-summary.md`
 
 ## 0. システム概要
@@ -123,8 +123,9 @@ graph LR
 | AF-07 | S3 設定（F-08） | 接続先を入力・検証・保存する | 設定画面 + `saveSettings` |
 | AF-08 | 分類設定（F-09） | 信頼度しきい値を変更する | 設定画面 + `saveSettings` |
 | AF-09 | モデル差し替え対応（F-10） | モデル・ラベル・入出力仕様を `model.json` で外出しする | assets + ModelConfig |
+| AF-10 | 自動撮影（O-05） | カメラのプレビューを YOLO で監視し、選んだラベルが写ったら撮影する（保存は AF-03 と同じ） | カメラ画面 + SnapCameraView（ImageAnalysis）+ FrameAnalyzer |
 
-※ O-01〜O-04（あると望ましい機能）は MVP の対象外とする。ただし O-02（中断）は WorkManager の取り消しで容易に実現できるため、`cancelBatch` の口だけ設けておく。
+※ O-01・O-03・O-04（あると望ましい機能）は MVP の対象外とする。O-05（自動撮影）は 2026-12-20 に追加した（AF-10）。ただし O-02（中断）は WorkManager の取り消しで容易に実現できるため、`cancelBatch` の口だけ設けておく。
 
 ### 1-5. 技術スタック
 
@@ -159,7 +160,7 @@ graph LR
 | ID | 画面名 | 概要 | 遷移元 | 遷移先 |
 | --- | --- | --- | --- | --- |
 | SCR-01 | ホーム画面（初期表示） | 一括処理の開始・進捗・結果を表示する。設定が足りない場合は設定画面へ案内する | 起動 / タブ | SCR-02, SCR-03 |
-| SCR-02 | カメラ画面 | 撮影して対象フォルダに保存する | タブ | SCR-01, SCR-03 |
+| SCR-02 | カメラ画面 | 撮影して対象フォルダに保存する。自動撮影（O-05）のオン／オフと対象ラベルを選ぶ | タブ | SCR-01, SCR-03 |
 | SCR-03 | 設定画面 | 対象フォルダ・S3 設定・しきい値を設定する | タブ / SCR-01 の案内 | SCR-01, SCR-02 |
 
 > 3 画面は下部タブ（ホーム／カメラ／設定）で切り替える。カメラはカメラ画面の表示中だけ起動する。
@@ -206,11 +207,16 @@ flowchart LR
 | 項目名 | 種別 | 説明 | 入力チェック |
 | --- | --- | --- | --- |
 | カメラプレビュー | SnapCameraView（ネイティブ） | 背面カメラの映像（前面カメラ・フラッシュ・ズームは扱わない） | — |
-| 撮影ボタン | Button | 撮影する。保存中（「保存しています…」）、カメラが動いていないとき（カメラが開き終わるまでを含む。`onCameraReadyChange` で準備完了を受けるまで）、対象フォルダが未設定のときは押せない | — |
+| 撮影ボタン | Button | 撮影する。保存中（「保存しています…」）、自動撮影の保存中、カメラが動いていないとき（カメラが開き終わるまでを含む。`onCameraReadyChange` で準備完了を受けるまで）、対象フォルダが未設定のときは押せない | — |
 | 保存結果 | トースト（数秒で消える） | 「保存しました（次回の処理で分類・送信します）」と保存したファイル名。失敗時はエラー内容。プレビューの上に表示し、撮影ボタンには重ねない（続けて撮影できるようにする） | — |
 | 設定不足の案内 | バナー | 対象フォルダが未設定なら、撮影ボタンを押せなくする（S3 設定は撮影には不要） | — |
 | カメラの再起動 | Button | カメラを起動できなかったときだけ表示する。押すとカメラを起動し直す | — |
 | 権限の案内 | 画面表示 | カメラの権限がないとき、プレビューの代わりに説明（MSG-022）と「カメラを許可する」（拒否された場合）または「設定を開く」（今後表示しないを選ばれた場合）を表示する | — |
+| 自動撮影スイッチ（O-05） | Switch | 自動撮影のオン／オフ。対象フォルダが未設定、対象ラベルが 0 件、ラベル一覧の読み込み前は押せない（オフ表示） | — |
+| 対象を選ぶ（O-05） | Button | ラベル選択画面（下記）を開く | — |
+| 対象ラベル（O-05） | Text | 「対象: person, dog」のように、選んだラベルをモデルの順で表示する。0 件なら MSG-027 | — |
+| 自動撮影の状態（O-05） | Text | 自動撮影がオンのときだけ表示する。準備中（MSG-026）、監視中（MSG-024）、保存中（MSG-029）、対象が外れるのを待つ（MSG-025）、エラー（モデルを読み込めない: MSG-012） | — |
+| ラベル選択画面（O-05） | Modal | モデルのラベル一覧をチェックボックスで複数選ぶ。絞り込みの入力欄と、選んだ件数を表示する。「決定」で保存し、「キャンセル」・戻るでは変更しない | — |
 
 **処理内容**
 
@@ -221,7 +227,13 @@ flowchart LR
 | 結果表示 | `onCaptureResult` を受信 | 保存結果を表示し、撮影ボタンを押せる状態に戻す。撮影 1 回につき結果は必ず 1 回届く |
 | 準備完了 | `onCameraReadyChange` を受信 | `ready=true` で撮影ボタンを押せるようにする（起動に失敗していた場合は、自然に復帰したものとして再起動ボタンを消す）。`ready=false` で押せなくする |
 | 起動の失敗 | `onCameraError` を受信 | エラー内容を表示し、「カメラの再起動」ボタンを出す。タブに戻ったときや、アプリが前面に戻ったときも起動し直す |
-| 停止 | 画面非表示 / バックグラウンド | `active=false` にしてカメラを解放する |
+| 停止 | 画面非表示 / バックグラウンド | `active=false` にしてカメラを解放する（自動撮影の監視とモデルも解放する） |
+| 自動撮影の読み込み（O-05） | 画面表示 | `getModelLabels()` と `getAutoCaptureSettings()` を読む。モデルにないラベルは除かれて返る |
+| 自動撮影のオン／オフ（O-05） | スイッチ | 画面の表示をすぐ切り替え、`saveAutoCaptureSettings()` で保存する。保存は呼んだ順に 1 件ずつ行う。失敗したら直前の保存値に戻し、MSG-028 を表示する |
+| 対象ラベルの選択（O-05） | ラベル選択画面の「決定」 | 選んだラベルをモデルの順で保存する。0 件にした場合は自動撮影もオフにする |
+| 自動撮影（O-05） | `autoCapture=true` かつ対象ラベルあり、かつカメラが動いている | ネイティブ側でプレビューを解析し（最大 5 フレーム/秒）、対象ラベルのどれかが設定のしきい値以上で 2 フレーム続けて写ったら撮影する。撮影の方法・保存先は「撮影」と同じ。撮影後は、対象が 2 秒以上（かつ 3 フレーム以上）写らなくなるまで次を撮らない |
+| 自動撮影の結果（O-05） | `onCaptureResult`（`trigger='auto'`） | 「自動で撮影しました（ラベル）: ファイル名」（MSG-023）、失敗時はエラー内容を表示する。手動撮影の「保存しています…」は解除しない |
+| 自動撮影の状態（O-05） | `onAutoCaptureStatus` | 状態の表示を更新する。`saving` の間は撮影ボタンを押せなくする（同時に保存できるのは 1 枚だけのため） |
 
 #### SCR-03: 設定画面
 
@@ -268,17 +280,22 @@ flowchart LR
 | `startBatch` | `startBatch(): Promise<string>` | 一括処理を登録し、実行 ID を返す。実行中なら既存の ID を返す（重複登録しない） |
 | `cancelBatch` | `cancelBatch(): Promise<void>` | 実行中の一括処理を取り消す |
 | `getBatchStatus` | `getBatchStatus(): Promise<BatchStatus \| null>` | 実行中の処理か、最新の実行の状態 |
+| `getModelLabels`（O-05） | `getModelLabels(): Promise<string[]>` | 同梱モデルのラベル一覧（クラス ID の順） |
+| `getAutoCaptureSettings`（O-05） | `getAutoCaptureSettings(): Promise<AutoCaptureSettings>` | 保存済みの自動撮影の設定。モデルにないラベルは除き、モデルの順で返す |
+| `saveAutoCaptureSettings`（O-05） | `saveAutoCaptureSettings(input: AutoCaptureSettings): Promise<AutoCaptureSettings>` | 保存する。モデルにないラベルは捨て、保存した値を返す |
 
 ### 3-2. イベント・ネイティブコンポーネント
 
 | 種別 | 名前 | ペイロード / props | 概要 |
 | --- | --- | --- | --- |
 | イベント（Native → JS） | `onBatchProgress` | `BatchStatus` | 写真 1 枚の処理が終わるごとと、状態が変わったときに通知する。実行記録（`batch_run`）の最新行を監視して送るため、中断後に書かれる最終状態も必ず届く |
-| コンポーネント | `SnapCameraView` | `active: boolean` | `true` の間、カメラを動かす（Preview + ImageCapture） |
+| コンポーネント | `SnapCameraView` | `active: boolean` | `true` の間、カメラを動かす（Preview + ImageCapture + ImageAnalysis） |
+| コンポーネント（O-05） | `SnapCameraView` | `autoCapture?: boolean`（既定 false）, `targetLabels?: string[]`, `threshold?: number`（既定 0.5） | `active` かつ `autoCapture` かつ `targetLabels` が空でない間、プレビューを解析して自動撮影する。`threshold` は設定画面のしきい値 |
 | コマンド | `SnapCameraView.takePhoto()` | なし | 撮影して対象フォルダに保存する |
 | イベント（コンポーネント） | `onCaptureResult` | `CaptureResult` | 撮影 1 枚の保存結果 |
 | イベント（コンポーネント） | `onCameraError` | `{ code: string, message: string }` | カメラのエラー |
 | イベント（コンポーネント） | `onCameraReadyChange` | `{ ready: boolean }` | カメラが開いて撮影できる状態になった（`true`）／その状態でなくなった（`false`） |
+| イベント（コンポーネント、O-05） | `onAutoCaptureStatus` | `{ state: 'off' \| 'loading' \| 'watching' \| 'saving' \| 'waiting' \| 'error', errorCode: string \| null }` | 自動撮影の状態が変わったときに送る。ビューの破棄時は送らない |
 
 ### 3-3. 主なデータ型
 
@@ -287,7 +304,8 @@ flowchart LR
 | `Settings` | `targetFolderUri: string \| null`, `targetFolderName: string \| null`, `awsRegion: string \| null`, `bucket: string \| null`, `basePrefix: string \| null`, `identityPoolId: string \| null`, `confidenceThreshold: number` |
 | `FieldError` | `field: string`, `code: string`, `message: string` |
 | `BatchStatus` | `runId: string`, `state: 'QUEUED' \| 'RUNNING' \| 'SUCCEEDED' \| 'FAILED' \| 'CANCELLED'`, `total`, `processed`, `uploaded`, `failed`, `unknown: number`, `startedAt: string`, `finishedAt: string \| null`, `errorCode: string \| null` |
-| `CaptureResult` | `ok: boolean`, `fileName: string \| null`, `errorCode: string \| null` |
+| `CaptureResult` | `ok: boolean`, `fileName: string \| null`, `errorCode: string \| null`, `trigger: 'manual' \| 'auto'`, `label: string \| null`（自動撮影のきっかけになったラベル） |
+| `AutoCaptureSettings`（O-05） | `enabled: boolean`, `labels: string[]` |
 
 - `BatchStatus.state` が `FAILED` になるのは、処理全体を続けられない場合だけである。具体的には、設定不足、フォルダの権限喪失、モデルの読み込み失敗がこれに当たる。
 - 写真 1 枚ごとの失敗は `failed` 件数として数え、処理全体は続ける。
@@ -515,6 +533,8 @@ erDiagram
 | `aws_region` / `bucket` / `base_prefix` / `identity_pool_id` | String | なし | S3 設定 |
 | `confidence_threshold` | Float | 0.50 | 信頼度しきい値 |
 | `cognito_identity_id` | String | なし | 取得済みのゲスト ID（ID プール ID を変えたらクリアする） |
+| `auto_capture_enabled` | Boolean | false | 自動撮影のオン／オフ（O-05） |
+| `auto_capture_labels` | String Set | 空 | 自動撮影の対象ラベル（O-05）。順序は持たない（読むときにモデルの順に並べる） |
 
 ### 6-4. S3 側の構成
 
@@ -547,10 +567,11 @@ s3://{bucket}/
 | カメラプレビュー | 2 秒以内 | CameraX をカメラ画面の表示時だけ起動する |
 | 分類 1 枚 | 1 秒以内（中程度の性能の arm64 端末） | 縮小して読み込む。Interpreter は実行ごとに 1 回だけ作って使い回す。CPU で 4 スレッド |
 | 撮影から保存完了 | 2 秒以内 | ImageCapture の出力を対象フォルダの OutputStream へ直接書き込む。同名の確認のためにフォルダを一覧しない（数千枚のフォルダでも時間が延びない） |
+| 自動撮影の監視（O-05） | プレビューが固まらない。撮影から保存完了 2 秒以内を保つ | 解析は専用の 1 スレッドで行い、最大 5 フレーム/秒に間引く。処理中に届いたフレームは捨てる（`STRATEGY_KEEP_ONLY_LATEST`）。写真の保存中は解析しない。モデルは自動撮影がオンでカメラが動く間だけ読み込み、CPU 2 スレッドで動かす |
 | 1,000 枚の一括処理 | メモリ不足で落ちない | 1 枚ずつ読み込んで解放する（Bitmap は使い終わったら `recycle` する。再利用は、実測で目標に届かない場合に検討する）。送信はストリームで行う |
 
 - 送信は 1 枚ずつ順に行う（並列にしない）。端末と回線の負荷を抑えるため。
-- **カメラ撮影と一括処理が同時に動く場合**: 推論は一括処理からしか呼ばれないため、競合しない。一括処理の実行中に撮影した写真は、その実行の対象一覧が確定した後であれば、次回の対象になる。撮影の保存中（作成直後の 0 バイトのファイル）に一括処理が始まった場合、そのファイルは対象にせず、次回の対象になる。
+- **カメラ撮影と一括処理が同時に動く場合**: 自動撮影（O-05）は一括処理とは別のモデル（Interpreter）を使うため、推論は競合しない（CPU は分け合う）。一括処理の実行中に撮影した写真は、その実行の対象一覧が確定した後であれば、次回の対象になる。撮影の保存中（作成直後の 0 バイトのファイル）に一括処理が始まった場合、そのファイルは対象にせず、次回の対象になる。
 
 ### 7-3. セキュリティ
 
@@ -599,6 +620,7 @@ s3://{bucket}/
 | F-09 分類設定 | AF-08、SCR-03 |
 | F-10 モデル差し替え対応 | AF-09、FILE-01（`model.json`） |
 | O-02 処理の中断 | `cancelBatch`（口だけ） |
+| O-05 自動撮影 | AF-10、SCR-02、SnapCameraView（`autoCapture` / `onAutoCaptureStatus`）、`getModelLabels` / `getAutoCaptureSettings` / `saveAutoCaptureSettings`、DataStore（`auto_capture_*`） |
 | 非機能 5-1 / 5-2 / 5-3 | 7-1 / 7-2 / 7-3 |
 | Q-01〜Q-08（仮の決め） | 本書では要件定義書の案どおりに設計した |
 

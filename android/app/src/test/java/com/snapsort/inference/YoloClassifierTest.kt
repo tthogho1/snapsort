@@ -316,4 +316,78 @@ class YoloClassifierTest {
         assertEquals("UT-CLS-014", "test-model@2", YoloClassifier(f.model).modelName)
         assertNotNull(f.model)
     }
+
+    // ---- YoloDetector split (O-05, 2026-12-20) ----
+
+    private fun mockDetector(detections: List<RawDetection> = emptyList()): YoloDetector {
+        val detector = mockk<YoloDetector>(relaxed = true)
+        every { detector.labels } returns labels
+        every { detector.config } returns config()
+        every { detector.detect(any()) } returns detections
+        return detector
+    }
+
+    @Test
+    fun `UT-CLS-015 detect の結果から LabelDecider でラベルを決める`() {
+        val detector = mockDetector(listOf(RawDetection(1, 0.9f), RawDetection(2, 0.4f)))
+        val bmp = bitmap()
+
+        val r = YoloClassifier(detector).classify(bmp, 0.5f)
+
+        assertEquals("UT-CLS-015", Classification("dog", 0.9f, 0.9f), r)
+        verify(exactly = 1) { detector.detect(bmp) }
+    }
+
+    @Test
+    fun `UT-CLS-016 しきい値未満・検出なしは、detector の結果から unknown と topScore を決める`() {
+        val a = YoloClassifier(mockDetector(listOf(RawDetection(0, 0.3f), RawDetection(1, 0.45f)))).classify(bitmap(), 0.5f)
+        assertEquals("UT-CLS-016 A", Classification("unknown", null, 0.45f), a)
+
+        val b = YoloClassifier(mockDetector(emptyList())).classify(bitmap(), 0.5f)
+        assertEquals("UT-CLS-016 B", Classification("unknown", null, 0f), b)
+    }
+
+    @Test
+    fun `UT-CLS-017 detector の例外はそのまま伝播する`() {
+        val detector = mockDetector()
+        val boom = AppException(ErrorCode.INFERENCE_ERROR, "inference failed: boom")
+        every { detector.detect(any()) } throws boom
+
+        val e = assertThrows(AppException::class.java) { YoloClassifier(detector).classify(bitmap(), 0.5f) }
+
+        assertSame("UT-CLS-017 same exception", boom, e)
+        assertEquals("UT-CLS-017 code", ErrorCode.INFERENCE_ERROR, e.errorCode)
+    }
+
+    @Test
+    fun `UT-CLS-018 close と modelName は detector に委譲する`() {
+        val detector = mockDetector()
+        val classifier = YoloClassifier(detector)
+
+        assertEquals("UT-CLS-018 modelName", "test-model@1", classifier.modelName)
+        classifier.close()
+
+        verify(exactly = 1) { detector.close() }
+    }
+
+    @Test
+    fun `UT-CLS-019 LoadedModel から作ると、内部の YoloDetector を使い、close でモデルを閉じる`() {
+        val f = fixture()
+        f.fakeRun(listOf(Row(0.9f, 1), Row(0.4f, 2)))
+        val spy = spyk(f.model)
+        val classifier = YoloClassifier(spy)
+
+        assertEquals("UT-CLS-019 result", Classification("dog", 0.9f, 0.9f), classifier.classify(bitmap(), 0.5f))
+        classifier.close()
+        verify(exactly = 1) { spy.close() }
+
+        // with a parser: that parser is used
+        val f2 = fixture()
+        f2.fakeRun(null)
+        val parser = mockk<YoloOutputParser>()
+        every { parser.parse(any(), any(), any(), any()) } returns listOf(RawDetection(2, 0.8f))
+        val r = YoloClassifier(f2.model, parser).classify(bitmap(), 0.5f)
+        verify(exactly = 1) { parser.parse(any(), any(), any(), any()) }
+        assertEquals("UT-CLS-019 parser result", Classification("bird", 0.8f, 0.8f), r)
+    }
 }

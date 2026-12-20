@@ -1,0 +1,24 @@
+appId: com.snapsort
+---
+# 「エミュレータの確認条件」を作る: 処理記録が空・検証用の設定を保存済み・しきい値 0.10・自動撮影の対象に LABEL・
+# 自動撮影はオフ・「カメラ」タブで撮影ボタンが押せる状態。入力: LABEL（既定は cat を渡す。ST-AUTO-005/011 は airplane）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID（setup-batch.yaml と同じ）。写真は runner が準備する。
+# 設定の保存は auto-configure-emu.yaml（configure-valid.yaml と同じ手順＋しきい値 0.10）。
+- launchApp:
+    clearState: true
+- runFlow: wait-ready.yaml
+- runFlow: auto-configure-emu.yaml
+- assertVisible:
+    id: start-button
+    enabled: true
+- tapOn:
+    id: tab-camera
+- runFlow: wait-camera-preview.yaml
+- runFlow:
+    file: auto-pick-label.yaml
+    env:
+      LABEL: ${LABEL}
+- assertVisible:
+    id: auto-capture-switch
+    checked: false
+    enabled: true

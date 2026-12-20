@@ -1,0 +1,51 @@
+appId: com.snapsort
+---
+# configure-valid.yaml と同じ手順（フォルダ選択 → S3 の 4 項目 → 保存 → ホームへ）に、
+# しきい値 0.10 の設定を「フォルダ選択の直後・文字入力の前」に挟んだもの。
+# 文字を入力する前にスライダーを動かすので、キーボードが「保存」を隠さない（既存の保存の手順のまま）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。
+- runFlow: goto-settings.yaml
+- runFlow:
+    file: pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+- runFlow: auto-slide-threshold.yaml
+- runFlow:
+    file: set-field.yaml
+    env:
+      FIELD_ID: input-region
+      VALUE: ${REGION}
+- runFlow:
+    file: set-field.yaml
+    env:
+      FIELD_ID: input-bucket
+      VALUE: ${BUCKET}
+- runFlow:
+    file: set-field.yaml
+    env:
+      FIELD_ID: input-prefix
+      VALUE: ${BASE_PREFIX}
+- runFlow:
+    file: set-field.yaml
+    env:
+      FIELD_ID: input-pool
+      VALUE: ${POOL_ID}
+# S3 の入力でキーボードが残ると、「保存」の上端だけが見える位置で止まり、中央を押してもキーボードの上に当たる。
+# hideKeyboard は使わない（キーボードがないと「戻る」になる）。設定画面は ScrollView なので、入力欄でない
+# 文字（しきい値の数字 threshold-value。スライダーではなく Text）を 1 回押すとキーボードが閉じる。
+# そのあと tap-save（scroll-to で「保存」を中央へ出して押す）を呼ぶ。
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: threshold-value
+- tapOn:
+    id: threshold-value
+- assertVisible:
+    id: threshold-value
+    text: "0.10"
+- runFlow: tap-save.yaml
+- extendedWaitUntil:
+    visible: "設定を保存しました"
+    timeout: 10000
+- runFlow: goto-home.yaml

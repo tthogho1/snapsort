@@ -66,6 +66,9 @@ export function resetNativeMock(native: ReturnType<typeof createNativeMock>) {
   }
 }
 
+/** A few COCO labels, in class-id order, standing in for the model's label list. */
+export const MODEL_LABELS = ['person', 'bicycle', 'car', 'dog', 'cat'];
+
 export function createNativeMock() {
   return {
     getSettings: jest.fn(async () => EMPTY_SETTINGS),
@@ -73,6 +76,12 @@ export function createNativeMock() {
     pickTargetFolder: jest.fn(async (): Promise<{ uri: string; name: string } | null> => null),
     testConnection: jest.fn(async () => ({ ok: true, errorCode: null as string | null })),
     getModelInfo: jest.fn(async () => ({ name: 'yolo26n-coco', version: '1', numClasses: 80, inputSize: 640 })),
+    getModelLabels: jest.fn(async () => MODEL_LABELS),
+    getAutoCaptureSettings: jest.fn(async () => ({ enabled: false, labels: [] as string[] })),
+    saveAutoCaptureSettings: jest.fn(async (input: { enabled: boolean; labels: string[] }) => ({
+      enabled: input.enabled,
+      labels: input.labels.filter(l => MODEL_LABELS.includes(l)),
+    })),
     startBatch: jest.fn(async () => 'run-1'),
     cancelBatch: jest.fn(async () => undefined),
     getBatchStatus: jest.fn(async (): Promise<BatchStatus | null> => null),

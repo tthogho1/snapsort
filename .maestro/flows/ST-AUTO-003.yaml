@@ -1,0 +1,84 @@
+appId: com.snapsort
+name: ST-AUTO-003 対象を選ぶ画面で、絞り込みの入力欄に文字を入れると、一覧が絞られる
+tags:
+  - system
+  - auto-capture
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-003（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 後始末: snap-files.sh expect 0（auto-run-case.sh が実行）。
+# キーボードが出ている間は「決定」「キャンセル」「n 件選択」が隠れる。画面を閉じる前に hideKeyboard で閉じる
+# （キーボードが出ているときだけ使う。出ていないと「戻る」になりキャンセル扱いになる）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+- runFlow: ../subflows/auto-open-picker.yaml
+
+# 手順 2-3: 「cat」で絞ると cat だけが並び、bus は出ない
+- runFlow:
+    when:
+      visible: "Try out your stylus.*"
+    commands:
+      - tapOn: "Cancel"
+- tapOn:
+    id: label-filter
+- runFlow:
+    when:
+      visible: "Try out your stylus.*"
+    commands:
+      - tapOn: "Cancel"
+      - tapOn:
+          id: label-filter
+- inputText: cat
+- extendedWaitUntil:
+    notVisible:
+      id: label-option-bus
+    timeout: 5000
+- assertVisible:
+    id: label-option-cat
+- assertNotVisible:
+    id: label-option-person
+# 絞り込んだ状態で選んだラベルも、あとの「n 件選択」に含まれる
+- tapOn:
+    id: label-option-cat
+- assertVisible:
+    id: label-option-cat
+    checked: true
+
+# 手順 4: 文字を消すとすべてのラベルに戻る
+- eraseText: 100
+- extendedWaitUntil:
+    visible:
+      id: label-option-person
+    timeout: 5000
+
+# 手順 5: 存在しない文字だと一覧は空。アプリは終了しない
+- inputText: zzz
+- extendedWaitUntil:
+    notVisible:
+      id: label-option-person
+    timeout: 5000
+- assertNotVisible:
+    id: label-option-cat
+- assertVisible:
+    id: label-filter
+
+# 文字を消してキーボードを閉じ、選択（cat）が残っていることを確認する
+- eraseText: 100
+- extendedWaitUntil:
+    visible:
+      id: label-option-person
+    timeout: 5000
+- hideKeyboard
+- assertVisible:
+    id: label-count
+    text: "1 件選択"
+- takeScreenshot: ST-AUTO-003_END
+- tapOn:
+    id: label-cancel
+- extendedWaitUntil:
+    notVisible:
+      id: label-filter
+    timeout: 10000

@@ -1201,3 +1201,319 @@ NativeEventEmitter の要求に応えるだけで、購読の有無にかかわ�
 ### 期待結果
 
 - p1 は `E_UNEXPECTED` で reject、p2 は `resolve("run-1")`、イベントも送られる
+
+## 自動撮影の設定とラベル一覧（O-05。2026-12-20 追加）
+
+- 対象機能: 自動撮影（changes/20261220-auto-capture）
+- 対象: `bridge/SnapSortModule.kt` の `getModelLabels`、`getAutoCaptureSettings`、`saveAutoCaptureSettings`、private の `modelLabels()` と `AutoCaptureSettings.onlyKnown(known)`
+- インプット: 詳細設計書 6-1（`getModelLabels(): Promise<string[]>` はクラス ID の順、`getAutoCaptureSettings` はモデルにないラベルを除く、`saveAutoCaptureSettings` は保存した値を返す）、4-2（DataStore: `auto_capture_labels` は順序を持たないため、読み出し時にモデルの順に並べ、モデルにないラベルを除く）、2-4（SnapSortModule の責務）、3-2（想定内は `reject(code, message)`、想定外は `E_UNEXPECTED`）、8（テスト方針: `onlyKnown` の順序と除外）。コードレビュー（tasklist）: 対象ラベルは常にモデルの順で返す
+
+### 追加分の方針
+
+- 既存分と同じく JUnit 5 + Robolectric + MockK で JVM 上で実行する（実行手段: junit）。`Arguments.createMap()` に加え、`Arguments.fromList(list)` も記録用のフェイク（`WritableArray` に相当する、要素を保持する `ArrayList`）に差し替える。
+- 依存: `ServiceLocator.settings`（`SettingsRepository`。`currentAutoCapture()`・`saveAutoCapture()` を MockK）。モデルのラベルは assets のモック（`model.json` と `labels.txt`）から `ModelLoader.readMetadata()` で読む。ラベル一覧の既定は `["person","bicycle","car","dog","cat"]`（5 件）。
+- 入力 `ReadableMap` は、`enabled`（Boolean）と `labels`（`ReadableArray`）を持つフェイク（`JavaOnlyMap` / `JavaOnlyArray` が使えればそれでよい）。マップの組み立ては `Mappers` の責務（mappers.md）のため、ここでは resolve された `enabled` と `labels` の値で確認する。
+- 非同期の完了は `verify(timeout = 5000)` で待つ（固定の `sleep` は使わない）。resolve / reject のどちらか一方が 1 回だけ呼ばれること（UT-MOD-005 と同じ）を、各ケースで合わせて確認する。
+- 対象外: `SettingsRepository` の永続化の詳細（settings-repository.md）、`ModelLoader` の読み込み（model-loader.md）、JS 側の呼び出しの順序（use-auto-capture.md）。
+
+### 追加分のテストデータ方針
+
+- モデルのラベル（assets のモック）: `person`, `bicycle`, `car`, `dog`, `cat`（この順＝クラス ID の順）。
+- 保存済みの設定: `AutoCaptureSettings(true, setOf("cat","dog"))`（保存の順は cat → dog。モデルの順は dog → cat）。
+- テストごとにモジュールと Promise のモックを新規に作り、`@AfterEach` で `unmockkAll()`。
+
+## UT-MOD-049 getModelLabels はモデルのラベルをクラス ID の順に resolve する
+
+- **ID**: UT-MOD-049
+- **観点**: 正常値
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+assets の `labels.txt` の内容が、順序を保ったまま文字列の配列として resolve されることを確認する。
+
+### 前提条件
+
+- assets モック: 標準の `model.json` と、ラベル 5 件
+
+### 入力
+
+- `module.getModelLabels(promise)`
+
+### 期待結果
+
+- `promise.resolve` が 1 回、引数が `["person","bicycle","car","dog","cat"]`（この順）
+- `promise.reject` が呼ばれない
+
+## UT-MOD-050 getModelLabels はモデルが不正なら MODEL_INVALID で reject する
+
+- **ID**: UT-MOD-050
+- **観点**: 例外の発生
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`model.json` やラベルの不整合（`AppException(MODEL_INVALID)`）が、そのコードで reject されることを確認する。想定外の例外は `E_UNEXPECTED`。
+
+### 前提条件
+
+- A: `labels.txt` が空（または `unknown` を含む）で `ModelLoader` が `AppException(MODEL_INVALID)` を投げる
+- B: assets の読み込みが `RuntimeException` を投げる
+
+### 入力
+
+- `module.getModelLabels(promise)`
+
+### 期待結果
+
+- A: `promise.reject("MODEL_INVALID", …)` が 1 回、`resolve` なし
+- B: `promise.reject("E_UNEXPECTED", …)` が 1 回
+
+## UT-MOD-051 getAutoCaptureSettings は保存済みの設定を、ラベルをモデルの順にして resolve する
+
+- **ID**: UT-MOD-051
+- **観点**: 出力の正確性
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+DataStore の Set は順序を保たないため、読み出し時にモデルの順（dog → cat）に並べ直されることを確認する（コードレビュー [低]）。
+
+### 前提条件
+
+- `currentAutoCapture()` が `AutoCaptureSettings(true, linkedSetOf("cat","dog"))`（保存の順は cat → dog）を返す
+
+### 入力
+
+- `module.getAutoCaptureSettings(promise)`
+
+### 期待結果
+
+- `promise.resolve` が 1 回、`enabled = true`、`labels = ["dog","cat"]`（モデルの順）
+
+## UT-MOD-052 getAutoCaptureSettings はモデルにないラベルを除く（保存し直しはしない）
+
+- **ID**: UT-MOD-052
+- **観点**: 境界値
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+モデルを差し替えた（F-10）あと、保存済みの対象にモデルにないラベルが残っていても、結果から除くこと、読み出しの時点では保存内容を書き換えないことを確認する。`enabled` はそのまま返す。
+
+### 前提条件
+
+- A: 保存済み `AutoCaptureSettings(true, setOf("giraffe","dog"))`
+- B: 保存済み `AutoCaptureSettings(true, setOf("giraffe"))`（すべてモデルにない）
+
+### 入力
+
+- `module.getAutoCaptureSettings(promise)`
+
+### 期待結果
+
+- A: `labels = ["dog"]`、`enabled = true`
+- B: `labels = []`、`enabled = true`（`enabled` は labels に連動して変えない。画面側が「ラベルなし」でオンにしない）
+- いずれも `saveAutoCapture` が呼ばれない
+
+## UT-MOD-053 何も保存していないときは { enabled: false, labels: [] } を resolve する
+
+- **ID**: UT-MOD-053
+- **観点**: NULL/None処理
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+初回起動（DataStore が空）での戻り値を確認する。
+
+### 前提条件
+
+- `currentAutoCapture()` が `AutoCaptureSettings()`（既定）を返す
+
+### 入力
+
+- `module.getAutoCaptureSettings(promise)`
+
+### 期待結果
+
+- `enabled = false`、`labels = []`
+
+## UT-MOD-054 getAutoCaptureSettings の失敗は reject する
+
+- **ID**: UT-MOD-054
+- **観点**: 例外ハンドリング
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+DataStore の読み出しの失敗（`IOException`）は `E_UNEXPECTED`、モデルの不整合は `MODEL_INVALID` で reject されることを確認する。
+
+### 前提条件
+
+- A: `currentAutoCapture()` が `IOException` を投げる
+- B: `ModelLoader` が `AppException(MODEL_INVALID)` を投げる
+
+### 入力
+
+- `module.getAutoCaptureSettings(promise)`
+
+### 期待結果
+
+- A: `reject("E_UNEXPECTED", …)` が 1 回。B: `reject("MODEL_INVALID", …)` が 1 回
+- どちらも `resolve` なし
+
+## UT-MOD-055 saveAutoCaptureSettings は保存して、保存した値を resolve する
+
+- **ID**: UT-MOD-055
+- **観点**: 正常値
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+保存と戻り値の接続を確認する。
+
+### 前提条件
+
+- 入力: `enabled = true`、`labels = ["dog","cat"]`
+
+### 入力
+
+- `module.saveAutoCaptureSettings(input, promise)`
+
+### 期待結果
+
+- `settings.saveAutoCapture(AutoCaptureSettings(true, {"dog","cat"}))` が 1 回
+- `promise.resolve` が 1 回、`enabled = true`、`labels = ["dog","cat"]`
+
+## UT-MOD-056 saveAutoCaptureSettings はモデルにないラベルを捨て、モデルの順にして保存・返却する
+
+- **ID**: UT-MOD-056
+- **観点**: 条件分岐
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+保存時に一覧にないラベルを捨てること、入力の順に関係なくモデルの順で保存し返すこと、重複が 1 つになることを確認する（保存する値と返す値が同じ）。
+
+### 前提条件
+
+- なし
+
+### 入力
+
+- A: `labels = ["cat","giraffe","dog","dog"]`
+- B: `labels = ["Cat","DOG"]`（大文字小文字違い）
+- C: `labels = ["giraffe","zebra"]`、`enabled = true`
+- D: `labels = []`、`enabled = false`
+
+### 期待結果
+
+- A: 保存・返却とも `labels = ["dog","cat"]`
+- B: 完全一致のみ有効なので `labels = []`
+- C: `labels = []`。`enabled = true` はそのまま（保存・返却とも）。`enabled` を勝手に false にしない（フックの `setLabels([])` が false を送る前提）
+- D: `labels = []`、`enabled = false`
+
+## UT-MOD-057 saveAutoCaptureSettings は入力の欠け・null を「オフ・ラベルなし」として扱う
+
+- **ID**: UT-MOD-057
+- **観点**: NULL/None処理
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`enabled` や `labels` のキーがない、または null の入力でも例外にならず、既定値（オフ・空）で保存されることを確認する。
+
+### 前提条件
+
+- なし
+
+### 入力
+
+- A: 空のマップ。B: `enabled = null`、`labels = null`。C: `labels` に文字列以外が混ざる（`["dog", 1, null]`）
+
+### 期待結果
+
+- A・B: `AutoCaptureSettings(false, {})` を保存し、`{ enabled: false, labels: [] }` を resolve
+- C: `labels = ["dog"]`
+
+## UT-MOD-058 saveAutoCaptureSettings の保存失敗は E_UNEXPECTED で reject し、成功を返さない
+
+- **ID**: UT-MOD-058
+- **観点**: 例外ハンドリング
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+DataStore への書き込みが失敗したとき（`IOException`）、`E_UNEXPECTED` で reject され、保存した値を resolve しないことを確認する（フックが直前の値に戻す。use-auto-capture.md）。モデルが読めない場合は保存せず `MODEL_INVALID`。
+
+### 前提条件
+
+- A: `saveAutoCapture` が `IOException` を投げる
+- B: `ModelLoader` が `AppException(MODEL_INVALID)` を投げる
+
+### 入力
+
+- `module.saveAutoCaptureSettings(input, promise)`
+
+### 期待結果
+
+- A: `reject("E_UNEXPECTED", …)` が 1 回。`resolve` なし
+- B: `reject("MODEL_INVALID", …)` が 1 回。`saveAutoCapture` が呼ばれない
+
+## UT-MOD-059 一括処理の実行中でも自動撮影の設定は保存できる
+
+- **ID**: UT-MOD-059
+- **観点**: 条件分岐
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`saveSettings` は一括処理中に `E_BATCH_RUNNING` で拒否される（UT-MOD-014）が、自動撮影の設定は設定画面の保存と別物で、一括処理を妨げない・妨げられないことを確認する。
+
+### 前提条件
+
+- 最新の実行記録が `RUNNING`（`BatchRunDao.latest()`）
+
+### 入力
+
+- `module.saveAutoCaptureSettings(input, promise)` と `module.getAutoCaptureSettings(promise)`
+
+### 期待結果
+
+- どちらも通常どおり resolve する（`E_BATCH_RUNNING` で reject しない）
+- `BatchScheduler` / `BatchRunDao` に触れない
+
+## UT-MOD-060 続けて呼んでも、それぞれ独立して 1 回ずつ決着する
+
+- **ID**: UT-MOD-060
+- **観点**: 非同期処理
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+保存を連続して呼んだとき、各 Promise が互いに影響せず 1 回ずつ決着することを確認する。呼ぶ順序の保証は JS 側（use-auto-capture.md）の責務で、ここでは保証しない。
+
+### 前提条件
+
+- なし
+
+### 入力
+
+- 異なる入力で `saveAutoCaptureSettings` を 2 回、続けて呼ぶ（Promise は別々）
+
+### 期待結果
+
+- それぞれの Promise に、それぞれの入力から決まる値が resolve される
+- どちらも reject されない

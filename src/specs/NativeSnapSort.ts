@@ -39,6 +39,12 @@ export type ModelInfo = {
   inputSize: number;
 };
 
+/** Auto-capture choices from the camera screen (O-05). */
+export type AutoCaptureSettings = {
+  enabled: boolean;
+  labels: string[];
+};
+
 /** `state` is a RunState; times are ISO 8601 with the device offset. processed = uploaded + failed. */
 export type BatchStatus = {
   runId: string;
@@ -62,6 +68,12 @@ export interface Spec extends TurboModule {
   /** Checks that Cognito gives credentials for the saved settings. */
   testConnection(): Promise<ConnectionResult>;
   getModelInfo(): Promise<ModelInfo>;
+  /** The bundled model's labels in class-id order (auto-capture targets). Rejects MODEL_INVALID. */
+  getModelLabels(): Promise<string[]>;
+  /** Saved choices; labels the current model does not have are left out. */
+  getAutoCaptureSettings(): Promise<AutoCaptureSettings>;
+  /** Saves the choices, dropping labels the model does not have; resolves with what was saved. */
+  saveAutoCaptureSettings(input: AutoCaptureSettings): Promise<AutoCaptureSettings>;
   /** Starts the batch, or returns the active run's ID. */
   startBatch(): Promise<string>;
   cancelBatch(): Promise<void>;

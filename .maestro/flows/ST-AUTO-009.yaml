@@ -1,0 +1,32 @@
+appId: com.snapsort
+name: ST-AUTO-009 対象が写り続けている間は、2 枚目を撮らない
+tags:
+  - system
+  - auto-capture
+  - aws
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-009（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。エミュレータの確認条件はフロー内で作る（しきい値 0.10・対象 cat）。
+# 手順 4（SNAP_ の JPEG が 1 枚だけ）と後始末: snap-files.sh expect 1（auto-run-case.sh が実行）。
+- runFlow:
+    file: ../subflows/auto-setup-emu.yaml
+    env:
+      LABEL: cat
+
+# 手順 1-2: オンにすると 1 枚目が自動で撮影される
+- tapOn:
+    id: auto-capture-switch
+- runFlow: ../subflows/auto-wait-capture.yaml
+- runFlow: ../subflows/auto-wait-toast-gone.yaml
+
+# 手順 3: 画面を動かさず約 30 秒。2 枚目のメッセージは出ず、状態の表示は変わらない。映像は動き続ける
+- assertVisible:
+    id: auto-capture-status
+    text: "自動撮影: 撮影しました。対象が画面から外れると、次の撮影を待ちます"
+- runFlow: ../subflows/auto-observe-30s.yaml
+- assertVisible:
+    id: auto-capture-status
+    text: "自動撮影: 撮影しました。対象が画面から外れると、次の撮影を待ちます"
+- assertVisible:
+    id: camera-preview
+- takeScreenshot: ST-AUTO-009_END

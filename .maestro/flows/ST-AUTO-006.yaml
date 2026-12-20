@@ -1,0 +1,84 @@
+appId: com.snapsort
+name: ST-AUTO-006 対象フォルダが未設定だと、自動撮影をオンにできない。フォルダを選ぶとオンにできる
+tags:
+  - system
+  - auto-capture
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-006（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 対象フォルダも S3 設定も入れない（clearState のまま。ST-CAM-003 と同じ）。
+# 後始末: snap-files.sh expect 0（auto-run-case.sh が実行）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- tapOn:
+    id: tab-camera
+
+# 手順 2: 案内と「設定を開く」。スイッチは押せない
+- extendedWaitUntil:
+    visible: "撮影するには、設定画面で保存先フォルダを選んでください"
+    timeout: 15000
+- assertVisible:
+    id: camera-folder-banner-action
+    text: "設定を開く"
+- assertVisible:
+    id: auto-capture-switch
+    enabled: false
+
+# 手順 3: 対象は選べる
+- runFlow:
+    file: ../subflows/auto-pick-label.yaml
+    env:
+      LABEL: cat
+- assertVisible:
+    id: auto-capture-labels
+    text: "対象: cat"
+
+# 手順 4: 対象を選んでいても、フォルダが未設定の間は押せない。状態の表示は出ない
+- assertVisible:
+    id: auto-capture-switch
+    enabled: false
+- tapOn:
+    id: auto-capture-switch
+- assertVisible:
+    id: auto-capture-switch
+    checked: false
+- assertNotVisible:
+    id: auto-capture-status
+
+# 手順 5: 「設定を開く」で設定画面へ移り、フォルダを選ぶ
+- tapOn:
+    id: camera-folder-banner-action
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 10000
+- runFlow:
+    file: ../subflows/pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+
+# 手順 6: カメラタブへ戻ると案内が消え、スイッチがオンになる
+- tapOn:
+    id: tab-camera
+- extendedWaitUntil:
+    notVisible:
+      id: camera-folder-banner
+    timeout: 15000
+- runFlow: ../subflows/wait-camera-preview.yaml
+- assertVisible:
+    id: auto-capture-switch
+    enabled: true
+- tapOn:
+    id: auto-capture-switch
+- assertVisible:
+    id: auto-capture-switch
+    checked: true
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-status
+      text: "自動撮影: (準備しています…|対象が写るのを待っています)"
+    timeout: 15000
+- assertVisible:
+    id: camera-screen
+- takeScreenshot: ST-AUTO-006_END

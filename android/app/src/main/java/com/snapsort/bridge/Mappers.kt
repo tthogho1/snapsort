@@ -2,8 +2,10 @@ package com.snapsort.bridge
 
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.bridge.ReadableType
 import com.facebook.react.bridge.WritableMap
 import com.snapsort.batch.BatchStatus
+import com.snapsort.data.AutoCaptureSettings
 import com.snapsort.data.Settings
 import com.snapsort.settings.FieldError
 import com.snapsort.settings.SettingsInput
@@ -45,6 +47,25 @@ internal object Mappers {
                     null
                 },
         )
+
+    fun autoCapture(a: AutoCaptureSettings): WritableMap =
+        Arguments.createMap().apply {
+            putBoolean("enabled", a.enabled)
+            putArray("labels", Arguments.fromList(a.labels.toList()))
+        }
+
+    /** Missing or malformed fields read as "off" / no labels; unknown labels are dropped by the caller. */
+    fun autoCaptureInput(m: ReadableMap): AutoCaptureSettings {
+        val enabled = m.hasKey("enabled") && !m.isNull("enabled") && m.getBoolean("enabled")
+        val array = if (m.hasKey("labels") && !m.isNull("labels")) m.getArray("labels") else null
+        val labels = LinkedHashSet<String>()
+        if (array != null) {
+            for (i in 0 until array.size()) {
+                if (array.getType(i) == ReadableType.String) array.getString(i)?.let(labels::add)
+            }
+        }
+        return AutoCaptureSettings(enabled, labels)
+    }
 
     fun saveResult(errors: List<FieldError>): WritableMap =
         Arguments.createMap().apply {

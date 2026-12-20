@@ -20,6 +20,10 @@ export const snapSort = {
   pickTargetFolder: () => NativeSnapSort.pickTargetFolder(),
   testConnection: () => NativeSnapSort.testConnection(),
   getModelInfo: () => NativeSnapSort.getModelInfo(),
+  getModelLabels: () => NativeSnapSort.getModelLabels(),
+  getAutoCaptureSettings: () => NativeSnapSort.getAutoCaptureSettings(),
+  saveAutoCaptureSettings: (input: Parameters<typeof NativeSnapSort.saveAutoCaptureSettings>[0]) =>
+    NativeSnapSort.saveAutoCaptureSettings(input),
   startBatch: () => NativeSnapSort.startBatch(),
   cancelBatch: () => NativeSnapSort.cancelBatch(),
   getBatchStatus: () => NativeSnapSort.getBatchStatus(),

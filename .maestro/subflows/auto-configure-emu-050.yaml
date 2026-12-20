@@ -1,0 +1,47 @@
+appId: com.snapsort
+---
+# auto-configure-emu.yaml のしきい値を動かさない版（初期値 0.50 のまま保存する。ST-AUTO-012）。
+# configure-valid.yaml と同じ手順（フォルダ選択 → S3 の 4 項目 → 保存 → ホームへ）に、
+# S3 の入力後にキーボードを閉じる手順を足したもの（既存の共有サブフローは変更しない）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。
+- runFlow: goto-settings.yaml
+- runFlow:
+    file: pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+- runFlow:
+    file: set-field.yaml
+    env:
+      FIELD_ID: input-region
+      VALUE: ${REGION}
+- runFlow:
+    file: set-field.yaml
+    env:
+      FIELD_ID: input-bucket
+      VALUE: ${BUCKET}
+- runFlow:
+    file: set-field.yaml
+    env:
+      FIELD_ID: input-prefix
+      VALUE: ${BASE_PREFIX}
+- runFlow:
+    file: set-field.yaml
+    env:
+      FIELD_ID: input-pool
+      VALUE: ${POOL_ID}
+# キーボードを閉じる手順は auto-configure-emu.yaml と同じ（入力欄でない Text threshold-value を 1 回押す。hideKeyboard は使わない）。
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: threshold-value
+- tapOn:
+    id: threshold-value
+- assertVisible:
+    id: threshold-value
+    text: "0.50"
+- runFlow: tap-save.yaml
+- extendedWaitUntil:
+    visible: "設定を保存しました"
+    timeout: 10000
+- runFlow: goto-home.yaml

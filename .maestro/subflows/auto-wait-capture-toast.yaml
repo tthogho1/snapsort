@@ -1,0 +1,11 @@
+appId: com.snapsort
+---
+# 「自動で撮影しました（cat）: SNAP_….jpg」のメッセージ（約 3 秒で消える）を待つ（最長 30 秒）。
+# 撮影の前から待ち始める位置で使う（スイッチをオンにした直後・カメラタブを開いた直後。
+# 撮影にはモデルの読み込みと 2 回続けた検出が要るので、その間に待ち始められる）。
+# 撮影が済んだことの確認だけなら、消えない表示を待つ auto-wait-capture.yaml を使う。
+- extendedWaitUntil:
+    visible: "自動で撮影しました（cat）: SNAP_\\d{8}_\\d{6}(_\\d+)?\\.jpg"
+    timeout: 30000
+- assertNotVisible: "撮影に失敗しました.*"
+- assertNotVisible: "対象フォルダにアクセスできません.*"
