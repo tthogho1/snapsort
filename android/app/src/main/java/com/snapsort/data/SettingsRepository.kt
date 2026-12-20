@@ -3,9 +3,11 @@ package com.snapsort.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -42,6 +44,15 @@ data class S3Settings(
     val basePrefix: String,
     val identityPoolId: String,
     val confidenceThreshold: Float,
+)
+
+/**
+ * Auto-capture choices made on the camera screen (O-05). Kept apart from [Settings]: they are not
+ * part of the settings screen's save and never block a batch.
+ */
+data class AutoCaptureSettings(
+    val enabled: Boolean = false,
+    val labels: Set<String> = emptySet(),
 )
 
 /** Reads and writes [Settings] in DataStore (detailed-design 2-4). */
@@ -85,6 +96,24 @@ class SettingsRepository(
         store.edit { it.remove(Keys.COGNITO_IDENTITY_ID) }
     }
 
+    val autoCapture: Flow<AutoCaptureSettings> =
+        store.data.map {
+            AutoCaptureSettings(
+                enabled = it[Keys.AUTO_CAPTURE_ENABLED] ?: false,
+                labels = it[Keys.AUTO_CAPTURE_LABELS] ?: emptySet(),
+            )
+        }
+
+    suspend fun currentAutoCapture(): AutoCaptureSettings = autoCapture.first()
+
+    /** Saves the camera screen's auto-capture choices; labels are checked by the caller. */
+    suspend fun saveAutoCapture(value: AutoCaptureSettings) {
+        store.edit { p ->
+            p[Keys.AUTO_CAPTURE_ENABLED] = value.enabled
+            p[Keys.AUTO_CAPTURE_LABELS] = value.labels
+        }
+    }
+
     private fun Preferences.toSettings() =
         Settings(
             targetFolderUri = this[Keys.TARGET_FOLDER_URI],
@@ -107,5 +136,7 @@ class SettingsRepository(
         val IDENTITY_POOL_ID = stringPreferencesKey("identity_pool_id")
         val CONFIDENCE_THRESHOLD = floatPreferencesKey("confidence_threshold")
         val COGNITO_IDENTITY_ID = stringPreferencesKey("cognito_identity_id")
+        val AUTO_CAPTURE_ENABLED = booleanPreferencesKey("auto_capture_enabled")
+        val AUTO_CAPTURE_LABELS = stringSetPreferencesKey("auto_capture_labels")
     }
 }

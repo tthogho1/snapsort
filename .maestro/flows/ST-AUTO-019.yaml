@@ -1,0 +1,62 @@
+appId: com.snapsort
+name: ST-AUTO-019 自動撮影と手動撮影の写真が、ホームの「処理を開始」でまとめて分類・送信される
+tags:
+  - system
+  - auto-capture
+  - batch
+  - aws
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-019（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 環境変数: REGION, BUCKET, BASE_PREFIX（= 今回のベースフォルダ）, POOL_ID。端末がネットワークに接続できること。
+# 処理記録が空・エミュレータの確認条件（しきい値 0.10・対象 cat）はフロー内で作る。
+# 後始末: S3 の今回のベースフォルダの削除（scripts/s3-cleanup.sh delete）と SNAP_*.jpg の削除
+# （snap-files.sh expect 2。auto-run-case.sh が実行）。S3 の中身の確認は ST-AUTO-020（manual）。
+- runFlow:
+    file: ../subflows/auto-setup-emu.yaml
+    env:
+      LABEL: cat
+
+# 手順 1: 自動撮影で 1 枚目
+- tapOn:
+    id: auto-capture-switch
+- runFlow: ../subflows/auto-wait-capture.yaml
+
+# 手順 2: オフにして、手動で 2 枚目
+- tapOn:
+    id: auto-capture-switch
+- assertVisible:
+    id: auto-capture-switch
+    checked: false
+- runFlow: ../subflows/auto-wait-toast-gone.yaml
+- runFlow: ../subflows/shoot.yaml
+- runFlow: ../subflows/wait-toast-gone.yaml
+
+# 手順 3: 撮影しただけでは処理は始まらず、前回の結果は空
+- runFlow: ../subflows/goto-home.yaml
+- assertNotVisible: "前回の結果（.*"
+- assertNotVisible:
+    id: progress-panel
+- assertVisible:
+    id: start-button
+    enabled: true
+
+# 手順 4: 2 枚が分類・送信される
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "完了しました。送信 2 件（うち unknown [0-2] 件）、失敗 0 件"
+    timeout: 180000
+- extendedWaitUntil:
+    visible:
+      id: start-button
+      enabled: true
+    timeout: 30000
+
+# 手順 5: もう一度押すと、未処理はない
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible: "未処理の写真はありませんでした"
+    timeout: 120000
+- assertNotVisible: "対象フォルダにアクセスできません.*"
+- takeScreenshot: ST-AUTO-019_END

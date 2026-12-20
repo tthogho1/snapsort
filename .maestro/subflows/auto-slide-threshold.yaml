@@ -1,0 +1,23 @@
+appId: com.snapsort
+---
+# 設定画面（表示済み）で、信頼度しきい値のスライダーを左へスワイプして 0.10 にする（保存は呼ぶ側）。
+# 要素の中心から左へスワイプし、表示が 0.10 になるまで繰り返す（最大 6 回）。
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: threshold-slider
+- repeat:
+    while:
+      notVisible:
+        id: threshold-value
+        text: "0.10"
+    times: 6
+    commands:
+      - swipe:
+          from:
+            id: threshold-slider
+          direction: LEFT
+          duration: 600
+- assertVisible:
+    id: threshold-value
+    text: "0.10"

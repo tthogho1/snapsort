@@ -1,6 +1,7 @@
 /** messages.ts: code → text mapping and run summaries (detailed-design 5-3). Spec: docs/tests/unit/messages.md */
 import {
   MSG,
+  autoSavedPhotoMessage,
   cancelledMessage,
   codeOf,
   completedMessage,
@@ -31,6 +32,12 @@ describe('MSG constants', () => {
     ['MSG_012', MSG_012],
     ['MSG_021', '撮影に失敗しました。もう一度お試しください'],
     ['MSG_022', 'カメラを使用できません。設定でカメラの権限を許可してください'],
+    ['MSG_024', '自動撮影: 対象が写るのを待っています'],
+    ['MSG_025', '自動撮影: 撮影しました。対象が画面から外れると、次の撮影を待ちます'],
+    ['MSG_026', '自動撮影: 準備しています…'],
+    ['MSG_027', '自動撮影する対象を選んでください'],
+    ['MSG_028', '自動撮影の設定を保存できませんでした'],
+    ['MSG_029', '自動撮影: 保存しています…'],
     ['MSG_030', '設定を保存しました'],
     ['MSG_031', '処理中は設定を変更できません'],
     ['MSG_032', '接続できました'],
@@ -51,8 +58,8 @@ describe('MSG constants', () => {
     expect((MSG as Record<string, string>)[key]).toBe(text);
   });
 
-  it('UT-MSG-001 MSG に設計書にないキーが含まれない（キー数 = 23）', () => {
-    expect(table).toHaveLength(23);
+  it('UT-MSG-001 MSG に設計書にないキーが含まれない（キー数 = 29）', () => {
+    expect(table).toHaveLength(29);
     expect(Object.keys(MSG).sort()).toEqual(table.map(([k]) => k).sort());
   });
 });
@@ -96,6 +103,47 @@ describe('savedPhotoMessage', () => {
     ['あ'.repeat(200)],
   ])('UT-MSG-005 ファイル名をそのまま埋める: %s', name => {
     expect(savedPhotoMessage(name)).toBe(`保存しました（次回の処理で分類・送信します）: ${name}`);
+  });
+});
+
+describe('自動撮影のメッセージ（O-05）', () => {
+  it.each([
+    ['MSG_024', '自動撮影: 対象が写るのを待っています'],
+    ['MSG_025', '自動撮影: 撮影しました。対象が画面から外れると、次の撮影を待ちます'],
+    ['MSG_026', '自動撮影: 準備しています…'],
+    ['MSG_027', '自動撮影する対象を選んでください'],
+    ['MSG_028', '自動撮影の設定を保存できませんでした'],
+    ['MSG_029', '自動撮影: 保存しています…'],
+  ])('UT-MSG-019 %s が設計書 5-3 の文言と一致する', (key, text) => {
+    expect((MSG as Record<string, string>)[key]).toBe(text);
+  });
+
+  it('UT-MSG-020 autoSavedPhotoMessage はラベルとファイル名を埋める（MSG-023）', () => {
+    const name = 'SNAP_20261220_101500.jpg';
+    expect(autoSavedPhotoMessage('cat', name)).toBe('自動で撮影しました（cat）: SNAP_20261220_101500.jpg');
+    expect(autoSavedPhotoMessage('cat', name)).not.toBe(savedPhotoMessage(name));
+  });
+
+  it.each([
+    ['猫', 'SNAP_20261220_101500.jpg'],
+    ['traffic light', 'SNAP_20261220_101500_1.jpg'],
+    ['$& {label} $1', '$&.jpg'],
+    ['', 'a.jpg'],
+    ['a'.repeat(80), 'SNAP_20261220_101500.jpg'],
+  ])('UT-MSG-021 特殊文字・空文字・長い文字列でも崩れない (%j, %j)', (label, fileName) => {
+    expect(autoSavedPhotoMessage(label, fileName)).toBe(`自動で撮影しました（${label}）: ${fileName}`);
+  });
+
+  it('UT-MSG-021 ラベルが空文字でも例外にならない', () => {
+    expect(autoSavedPhotoMessage('', 'a.jpg')).toBe('自動で撮影しました（）: a.jpg');
+  });
+
+  it.each([
+    ['MODEL_INVALID', MSG_012],
+    [null, MSG_099],
+    ['', MSG_099],
+  ])('UT-MSG-022 errorMessage(%p) → 設計書の文言', (code, text) => {
+    expect(errorMessage(code)).toBe(text);
   });
 });
 

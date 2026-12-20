@@ -1,0 +1,90 @@
+appId: com.snapsort
+name: "ST-AUTO-002 対象を選ぶ画面で複数のラベルを選んで決定すると、カメラ画面に「対象: …」と表示され、オンにできる"
+tags:
+  - system
+  - auto-capture
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-002（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# しきい値は初期値 0.50（この部屋では撮影されない）。後始末: snap-files.sh expect 0（auto-run-case.sh が実行）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+
+# 手順 1: 画面が開く。入力欄・一覧・「0 件選択」・「キャンセル」「決定」
+- runFlow: ../subflows/auto-open-picker.yaml
+- assertVisible:
+    id: label-filter
+- assertVisible:
+    id: label-count
+    text: "0 件選択"
+- assertVisible:
+    id: label-cancel
+- assertVisible:
+    id: label-done
+
+# 手順 2: cat を押すとチェック、もう一度押すと外れる。続けて cat、dog を選ぶ
+# （仕様書の tv は一覧の 63 番目で、エミュレータではスクロールが届かないため、一覧の上の方の dog にしている。
+#   「複数のラベルを選ぶ」の意図は同じ。表示はモデルの並び順で「対象: cat, dog」）
+- runFlow:
+    file: ../subflows/auto-toggle-label.yaml
+    env:
+      LABEL: cat
+- assertVisible:
+    id: label-option-cat
+    checked: true
+- tapOn:
+    id: label-option-cat
+- assertVisible:
+    id: label-option-cat
+    checked: false
+- tapOn:
+    id: label-option-cat
+- assertVisible:
+    id: label-option-cat
+    checked: true
+- runFlow:
+    file: ../subflows/auto-toggle-label.yaml
+    env:
+      LABEL: dog
+- assertVisible:
+    id: label-option-dog
+    checked: true
+
+# 手順 3-4
+- assertVisible:
+    id: label-count
+    text: "2 件選択"
+- tapOn:
+    id: label-done
+- extendedWaitUntil:
+    notVisible:
+      id: label-filter
+    timeout: 10000
+
+# 手順 5: 「対象: cat, dog」。案内は消え、スイッチは押せる状態
+- assertVisible:
+    id: auto-capture-labels
+    text: "対象: cat, dog"
+- assertNotVisible: "自動撮影する対象を選んでください"
+- assertVisible:
+    id: auto-capture-switch
+    enabled: true
+    checked: false
+
+# 手順 6: オンにすると状態の表示が出る
+- tapOn:
+    id: auto-capture-switch
+- assertVisible:
+    id: auto-capture-switch
+    checked: true
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-status
+      text: "自動撮影: (準備しています…|対象が写るのを待っています)"
+    timeout: 15000
+- assertVisible:
+    id: camera-screen
+- takeScreenshot: ST-AUTO-002_END

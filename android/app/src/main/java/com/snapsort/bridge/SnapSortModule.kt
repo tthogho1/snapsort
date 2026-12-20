@@ -15,6 +15,7 @@ import com.snapsort.common.AppException
 import com.snapsort.common.AppLogger
 import com.snapsort.common.ErrorCode
 import com.snapsort.common.ServiceLocator
+import com.snapsort.data.AutoCaptureSettings
 import com.snapsort.inference.ModelLoader
 import com.snapsort.pipeline.SafFolderAccess
 import com.snapsort.settings.SettingsValidator
@@ -207,6 +208,39 @@ class SnapSortModule(
             }
         }
     }
+
+    override fun getModelLabels(promise: Promise) {
+        scope.launch { promise.settle { Arguments.fromList(modelLabels()) } }
+    }
+
+    override fun getAutoCaptureSettings(promise: Promise) {
+        scope.launch {
+            promise.settle {
+                Mappers.autoCapture(sl.settings.currentAutoCapture().onlyKnown(modelLabels()))
+            }
+        }
+    }
+
+    override fun saveAutoCaptureSettings(
+        input: ReadableMap,
+        promise: Promise,
+    ) {
+        scope.launch {
+            promise.settle {
+                val value = Mappers.autoCaptureInput(input).onlyKnown(modelLabels())
+                sl.settings.saveAutoCapture(value)
+                Mappers.autoCapture(value)
+            }
+        }
+    }
+
+    private fun modelLabels(): List<String> = ModelLoader(reactApplicationContext.assets).readMetadata().second
+
+    /**
+     * Drops labels the current model does not have (the model may have been replaced, F-10) and puts
+     * the rest in the model's order: DataStore keeps a set, whose order is not stable.
+     */
+    private fun AutoCaptureSettings.onlyKnown(known: List<String>) = copy(labels = known.filterTo(LinkedHashSet()) { it in labels })
 
     override fun startBatch(promise: Promise) {
         scope.launch { promise.settle { sl.scheduler.enqueue() } }

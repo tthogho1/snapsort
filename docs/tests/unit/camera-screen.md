@@ -925,3 +925,652 @@
 - 最初の 2 回の後も `shutter-button` は有効。押すと `Commands.takePhoto` が 1 回
 - 保存中の `sendReady(true)` で、表示名 `保存しています…` が維持される（保存中が解除されない）
 - `sendReady(false)` を 2 回受けても `shutter-button` は無効のまま。`camera-restart` は出ず、プレビューは作り直されない
+
+## 自動撮影（O-05。2026-12-20 追加）
+
+- 対象機能: 自動撮影（changes/20261220-auto-capture）
+- 対象: `src/screens/CameraScreen.tsx` の自動撮影の行（`Switch`・「対象を選ぶ」ボタン・対象ラベルの表示・状態の表示）、`SnapCameraView` へ渡す `autoCapture` / `targetLabels` / `threshold`、`onAutoCaptureStatus`、`onCaptureResult` の `trigger='auto'` の扱い、`autoOn`・`autoSaving`、`LabelPicker` の開閉と保存、MSG-028
+- インプット: 詳細設計書 7-2（CameraScreen: `autoOn = 保存値 enabled && 対象ラベルあり && フォルダ設定済み && 設定の読み込み完了`。`SnapCameraView` に `autoCapture=autoOn`・`targetLabels`・`threshold`（設定のしきい値、未読込なら `THRESHOLD_DEFAULT`）を渡す。状態は `onAutoCaptureStatus` で更新し、`active` か `autoOn` が false になったら `off` に戻す。`trigger='auto'` の `onCaptureResult` は `saving` を解除しない。撮影ボタンは自動撮影の保存中（状態 `saving`）も押せない）、7-3（useAutoCapture）、6-1（`CaptureResult.trigger` / `label`、`AutoCaptureStatus`）、5-3（MSG-023〜029、012、099）、basic-design SCR-02。コードレビュー（tasklist）: 自動撮影の保存中は撮影ボタンを押せなくする、保存の失敗は MSG-028
+
+### 追加分の方針
+
+- 既存分と同じく React Native Testing Library + Jest で JS のみで実行する（実行手段: jest）。周辺の依存（権限・前面・フォーカス・設定・`Toast`）も 1 章のとおり。
+- `useAutoCapture` は実物を使い、TurboModule は `createNativeMock()` で差し替える。`getModelLabels` は `MODEL_LABELS`（`person, bicycle, car, dog, cat`）、`getAutoCaptureSettings` はテストごとに変える（`{ enabled, labels }`）、`saveAutoCaptureSettings` は `jest.fn`（入力のうち一覧にあるラベルを返す既定。失敗は reject）。`useFocusEffect` は 1 章の方針のまま（`@react-navigation/native` のモック）に、マウント時に 1 回実行する素朴な実装を追加する。
+- 自動撮影の状態は、プレビュー要素の `props.onAutoCaptureStatus` を `act` の中で `{ nativeEvent: { state, errorCode } }` で呼んで再現する。自動撮影の保存結果は `props.onCaptureResult({ nativeEvent: { ok, fileName, errorCode, trigger: 'auto', label } })`。手動の結果は `trigger: 'manual'`（`label: null`）。
+- `LabelPicker` は実物を使う（`label-picker`・`label-option-<label>`・`label-done`・`label-cancel`）。詳細な操作は label-picker.md。ここでは画面との接続（開閉・結果の保存）だけを見る。
+- 準備: 特に記載がなければ「撮影可能な標準状態」（2 章）に加え、設定の読み込み完了・`getModelLabels` の完了まで進める。自動撮影が有効な状態（`autoOn`）は、`getAutoCaptureSettings` が `{ enabled: true, labels: ['dog'] }`、設定済み（フォルダあり）で作る。
+- 既存ケースへの影響（既存の記述は変更せず、実装者がテストコードで合わせる）: UT-CS-009 の撮影ボタンの無効条件に「自動撮影の保存中（`autoOn` かつ状態 `saving`）」が加わる（UT-CS-055 で確認）。UT-CS-012・013・014 は手動の結果（`trigger` なし、または `'manual'`）のままで変わらない。UT-CS-017（アンマウントの警告なし）は自動撮影の保存・読み込みの未決着の Promise を含めて確認する（UT-CS-060）。
+- 対象外: ネイティブ側の状態の送出（snap-camera-view.md）、フックの保存順序（use-auto-capture.md）、`LabelPicker` の絞り込み（label-picker.md）、実カメラでの撮影（結合・総合）。
+
+### 追加分のテストデータ方針
+
+- 設定: 設定済み（`confidenceThreshold = 0.5`）。別ケースで `0.7`、フォルダ未設定、読み込み中（未決着）を使う。
+- 自動撮影の設定: `{ enabled: true, labels: ['dog'] }`（`autoOn`）、`{ enabled: false, labels: ['dog'] }`、`{ enabled: true, labels: [] }`、`{ enabled: false, labels: [] }`。
+- 自動撮影の結果: `{ ok: true, fileName: 'SNAP_20261220_101500.jpg', errorCode: null, trigger: 'auto', label: 'dog' }`。
+
+### 3-9. SnapCameraView へ渡す props
+
+## UT-CS-036 autoCapture・targetLabels・threshold をネイティブビューへ渡す
+
+- **ID**: UT-CS-036
+- **観点**: 出力の正確性
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+保存済みの設定と、設定のしきい値が、プレビュー要素の props に反映されることを確認する。設定が読み込まれる前は既定値（`THRESHOLD_DEFAULT` = 0.5）。
+
+### 前提条件
+
+- 設定済み。`getAutoCaptureSettings` が `{ enabled: true, labels: ['dog','cat'] }`。`confidenceThreshold = 0.7`
+
+### 入力
+
+- `render(<CameraScreen />)`（読み込み前）→ 読み込み完了まで進める
+
+### 期待結果
+
+- 読み込み前: `autoCapture === false`、`targetLabels` が `[]`、`threshold === 0.5`
+- 読み込み後: `autoCapture === true`、`targetLabels` が `['dog','cat']`（保存された順）、`threshold === 0.7`
+
+## UT-CS-037 autoOn は「有効・ラベルあり・フォルダ設定済み・設定の読み込み完了」のすべてがそろったときだけ true
+
+- **ID**: UT-CS-037
+- **観点**: 組み合わせ
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+条件を 1 つずつ欠かし、プレビューの `autoCapture` が false になることを確認する。
+
+### 前提条件
+
+- 5 通り（`it.each`）
+  - A: すべてそろう
+  - B: 保存値の `enabled = false`
+  - C: ラベルなし（`labels = []`）で `enabled = true`
+  - D: フォルダ未設定
+  - E: 設定の読み込み中（`getSettings` が未決着）
+
+### 入力
+
+- `render` → 読み込みを進める
+
+### 期待結果
+
+- A のみ `autoCapture === true`。B〜E は `false`
+- B〜E でも、プレビューの `targetLabels` は保存済みの値のまま渡る（`autoCapture` だけで開始が決まる）
+
+## UT-CS-038 しきい値は設定の値を渡し、設定が読めなかったときは既定値を渡す
+
+- **ID**: UT-CS-038
+- **観点**: 境界値
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+`confidenceThreshold` の下限・上限・読み込み失敗（`loadError`）の扱いを確認する。
+
+### 前提条件
+
+- A: `confidenceThreshold = 0.1`。B: `0.95`。C: `getSettings` が reject（設定なし）
+
+### 入力
+
+- `render`
+
+### 期待結果
+
+- A: `threshold === 0.1`。B: `0.95`。C: `0.5`（`THRESHOLD_DEFAULT`）
+
+### 3-10. スイッチ・対象ラベル・保存
+
+## UT-CS-039 スイッチの有効・無効
+
+- **ID**: UT-CS-039
+- **観点**: 組み合わせ
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+`auto-capture-switch` が、設定の読み込み中・フォルダ未設定・ラベルなし・モデルのラベル一覧の読み込み前のいずれかのときは無効、それ以外は有効なことを確認する。スイッチの値は `autoOn` に従う。
+
+### 前提条件
+
+- 5 通り: A: すべてそろう（有効）、B: 設定の読み込み中、C: フォルダ未設定、D: ラベルなし、E: `getModelLabels` が未決着
+
+### 入力
+
+- `render` → 読み込みを進める
+
+### 期待結果
+
+- A: 有効。`value === true`（`enabled` 保存済みのとき）
+- B〜E: 無効（`disabled`）
+- 保存値が `enabled = true` でもラベルなしなら `value === false`（D）
+
+## UT-CS-040 スイッチを操作すると、表示をすぐ切り替えて設定を保存する
+
+- **ID**: UT-CS-040
+- **観点**: 正常値
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+オン・オフの操作が `saveAutoCaptureSettings({ enabled, labels })` になり、ラベルは保持されること、成功時にエラー表示が出ないことを確認する。
+
+### 前提条件
+
+- `{ enabled: false, labels: ['dog'] }` 保存済み。`saveAutoCaptureSettings` が成功
+
+### 入力
+
+- `auto-capture-switch` の `onValueChange(true)` → 保存の決着 → `onValueChange(false)`
+
+### 期待結果
+
+- 1 回目: `saveAutoCaptureSettings` が `{ enabled: true, labels: ['dog'] }` で呼ばれ、決着後にプレビューの `autoCapture === true`
+- 2 回目: `{ enabled: false, labels: ['dog'] }`。`autoCapture === false`
+- トーストにエラー（MSG-028）が出ない
+
+## UT-CS-041 スイッチの保存に失敗したら MSG-028 を出し、スイッチを元に戻す
+
+- **ID**: UT-CS-041
+- **観点**: 例外ハンドリング
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+`saveAutoCaptureSettings` の失敗で、「自動撮影の設定を保存できませんでした」（MSG-028）をエラー表示し、スイッチの値が保存済みの値に戻ることを確認する。
+
+### 前提条件
+
+- `{ enabled: false, labels: ['dog'] }` 保存済み。`saveAutoCaptureSettings` が reject
+
+### 入力
+
+- `onValueChange(true)` → 保存の決着
+
+### 期待結果
+
+- トーストに「自動撮影の設定を保存できませんでした」（エラー種別）
+- スイッチの `value === false`、プレビューの `autoCapture === false`
+
+## UT-CS-042 「対象を選ぶ」はラベル一覧の読み込み後に押せ、選択画面を開く
+
+- **ID**: UT-CS-042
+- **観点**: 条件分岐
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+モデルのラベル一覧が読み込まれるまで `auto-capture-pick` は無効で、押すと `LabelPicker` が開き、保存済みの対象がチェックされていることを確認する。
+
+### 前提条件
+
+- A: `getModelLabels` が未決着。B: 読み込み済み、保存済みの対象 `['dog']`
+
+### 入力
+
+- A: 状態の確認。B: `auto-capture-pick` を押す
+
+### 期待結果
+
+- A: ボタンが無効
+- B: `label-picker` が表示され、`label-option-dog` がチェック済み、一覧に 5 件のラベルがある
+
+## UT-CS-043 選択画面で「決定」すると、閉じて対象を保存し、表示を更新する
+
+- **ID**: UT-CS-043
+- **観点**: 正常値
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+「決定」で `LabelPicker` が閉じ、`saveAutoCaptureSettings` がラベルを（モデルの順で）受け取り、画面の「対象: …」とプレビューの `targetLabels` が更新されることを確認する。オンのまま保たれる。
+
+### 前提条件
+
+- `{ enabled: true, labels: ['dog'] }` 保存済み
+
+### 入力
+
+- `auto-capture-pick` → `label-option-cat` を押す → `label-done`
+
+### 期待結果
+
+- `label-picker` が閉じる
+- `saveAutoCaptureSettings` が `{ enabled: true, labels: ['dog','cat'] }` で呼ばれる
+- `auto-capture-labels` が「対象: dog, cat」、プレビューの `targetLabels` が `['dog','cat']`、`autoCapture === true`
+
+## UT-CS-044 対象を 0 件にして決定すると、自動撮影はオフになり案内を出す
+
+- **ID**: UT-CS-044
+- **観点**: 境界値
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+最後の対象を外して決定したとき、`saveAutoCaptureSettings` が `{ enabled: false, labels: [] }` になり、「自動撮影する対象を選んでください」（MSG-027）が表示され、プレビューの `autoCapture === false`、スイッチが無効になることを確認する。
+
+### 前提条件
+
+- `{ enabled: true, labels: ['dog'] }` 保存済み
+
+### 入力
+
+- `auto-capture-pick` → `label-option-dog` を押して外す → `label-done`
+
+### 期待結果
+
+- 保存の引数が `{ enabled: false, labels: [] }`
+- `auto-capture-labels` が「自動撮影する対象を選んでください」
+- スイッチが無効で `value === false`。`auto-capture-status` が存在しない
+
+## UT-CS-045 選択画面で「キャンセル」すると、何も保存しない
+
+- **ID**: UT-CS-045
+- **観点**: 条件分岐
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+`LabelPicker` のキャンセルで画面が閉じ、保存が呼ばれず、対象の表示が変わらないことを確認する。
+
+### 前提条件
+
+- `{ enabled: true, labels: ['dog'] }` 保存済み
+
+### 入力
+
+- `auto-capture-pick` → `label-option-cat` を押す → `label-cancel`
+
+### 期待結果
+
+- `label-picker` が閉じる。`saveAutoCaptureSettings` が呼ばれない
+- `auto-capture-labels` が「対象: dog」のまま
+
+## UT-CS-046 対象の保存に失敗したら MSG-028 を出し、表示を元に戻す
+
+- **ID**: UT-CS-046
+- **観点**: 例外ハンドリング
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+「決定」の保存失敗でも、MSG-028 がエラー表示され、対象の表示とプレビューの `targetLabels` が保存済みの値に戻ることを確認する（選択画面は閉じたまま）。
+
+### 前提条件
+
+- `{ enabled: true, labels: ['dog'] }` 保存済み。`saveAutoCaptureSettings` が reject
+
+### 入力
+
+- `auto-capture-pick` → `label-option-cat` → `label-done` → 保存の決着
+
+### 期待結果
+
+- トーストに「自動撮影の設定を保存できませんでした」（エラー種別）
+- `auto-capture-labels` が「対象: dog」、`targetLabels` が `['dog']`。`label-picker` は閉じている
+
+## UT-CS-047 対象ラベルの表示（なし・複数・読み込み失敗）
+
+- **ID**: UT-CS-047
+- **観点**: 条件分岐
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+`auto-capture-labels` の文言が、対象なしは MSG-027、あれば「対象: A, B」、設定の読み込みに失敗したらそのエラーコードの文言（コードなしは MSG-099）になることを確認する。
+
+### 前提条件
+
+- A: ラベルなし。B: `['dog','cat']`。C: `getModelLabels` が `{ code: 'MODEL_INVALID' }` で reject。D: reject がコードなしの `Error`
+
+### 入力
+
+- `render` → 読み込みを進める
+
+### 期待結果
+
+- A: 「自動撮影する対象を選んでください」
+- B: 「対象: dog, cat」
+- C: 「分類モデルを読み込めませんでした。アプリを再インストールしてください」
+- D: 「予期しないエラーが発生しました」
+- C・D とも、「対象を選ぶ」とスイッチは無効
+
+### 3-11. 状態の表示
+
+## UT-CS-048 自動撮影の状態に応じた文言を出す
+
+- **ID**: UT-CS-048
+- **観点**: 出力の正確性
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+`onAutoCaptureStatus` の `state` ごとに、`auto-capture-status` の文言が設計書 5-3 のとおりになることを確認する。`error` は `errorCode` に応じた文言。`off` では表示しない。
+
+### 前提条件
+
+- `autoOn`（有効・ラベルあり・フォルダ設定済み）
+
+### 入力
+
+- `onAutoCaptureStatus` を次の順に呼ぶ（`it.each`）: `loading`、`watching`、`waiting`、`saving`、`error`（`MODEL_INVALID`）、`error`（null）、`off`
+
+### 期待結果
+
+- `loading`: 「自動撮影: 準備しています…」
+- `watching`: 「自動撮影: 対象が写るのを待っています」
+- `waiting`: 「自動撮影: 撮影しました。対象が画面から外れると、次の撮影を待ちます」
+- `saving`: 「自動撮影: 保存しています…」
+- `error`（`MODEL_INVALID`）: 「分類モデルを読み込めませんでした。アプリを再インストールしてください」
+- `error`（null）: 「予期しないエラーが発生しました」
+- `off`: `auto-capture-status` が存在しない
+
+## UT-CS-049 自動撮影がオフ（autoOn でない）なら、状態を受けても表示しない
+
+- **ID**: UT-CS-049
+- **観点**: 条件分岐
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+`autoOn` が false のとき、遅れて届いた状態イベントで古い状態文言が出ないことを確認する。
+
+### 前提条件
+
+- A: 保存値が `enabled = false`。B: フォルダ未設定
+
+### 入力
+
+- `onAutoCaptureStatus({ state: 'watching', errorCode: null })`
+
+### 期待結果
+
+- A・B とも `auto-capture-status` が存在しない
+
+## UT-CS-050 自動撮影をオフにする・画面から離れると状態を off に戻し、古い文言を残さない
+
+- **ID**: UT-CS-050
+- **観点**: 状態遷移
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+ビューが破棄されるとき（タブを離れる）ネイティブは `off` を送らない（設計書 1-8）。画面側が `active` か `autoOn` が false になった時点で状態を `off` に戻し、再び有効になったとき、新しい状態イベントが届くまで古い文言を出さないことを確認する。
+
+### 前提条件
+
+- `autoOn`。`watching` を受けて表示済み
+
+### 入力
+
+- A: スイッチを off にする（保存成功）→ スイッチを on に戻す
+- B: `useIsFocused` を false にする → true に戻す
+- C: `useForeground` を false にする → true に戻す
+
+### 期待結果
+
+- A・B・C とも、オフ・離脱の間は `auto-capture-status` が存在しない
+- 戻した直後（新しい `onAutoCaptureStatus` を受けるまで）も存在しない
+- 新しく `loading` を受けると「自動撮影: 準備しています…」が出る
+
+### 3-12. 自動撮影の結果と撮影ボタン
+
+## UT-CS-051 自動撮影の保存結果は「自動で撮影しました（ラベル）: ファイル名」を表示する
+
+- **ID**: UT-CS-051
+- **観点**: 正常値
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+`trigger='auto'` の成功結果が MSG-023 になり、手動撮影の文言（MSG-020）にならないことを確認する。
+
+### 前提条件
+
+- `autoOn`
+
+### 入力
+
+- `onCaptureResult({ ok: true, fileName: 'SNAP_20261220_101500.jpg', errorCode: null, trigger: 'auto', label: 'dog' })`
+
+### 期待結果
+
+- トーストが「自動で撮影しました（dog）: SNAP_20261220_101500.jpg」（情報種別）
+- 「保存しました（次回の処理で分類・送信します）」ではない
+
+## UT-CS-052 自動撮影の失敗は、エラーコードに応じた文言をエラー表示する
+
+- **ID**: UT-CS-052
+- **観点**: エラー出力
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+`trigger='auto'` の失敗結果（`E_CAPTURE_FAILED` / `FOLDER_PERMISSION_LOST`）と、`ok=true` なのにファイル名がない結果が、エラー表示になることを確認する。
+
+### 前提条件
+
+- `autoOn`
+
+### 入力
+
+- `{ ok: false, fileName: null, errorCode: 'E_CAPTURE_FAILED', trigger: 'auto', label: 'dog' }`
+- `{ ok: false, …, errorCode: 'FOLDER_PERMISSION_LOST', … }`
+- `{ ok: true, fileName: null, errorCode: null, trigger: 'auto', label: 'dog' }`
+
+### 期待結果
+
+- それぞれ「撮影に失敗しました。もう一度お試しください」、「対象フォルダにアクセスできません。設定画面でフォルダを選び直してください」、「予期しないエラーが発生しました」（エラー種別）
+
+## UT-CS-053 自動撮影の結果は、手動撮影の「保存しています…」を解除しない
+
+- **ID**: UT-CS-053
+- **観点**: 状態遷移
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+撮影ボタンの保存中（`saving`）は、手動撮影自身の結果だけで解除される。手動の保存中に自動撮影の結果が届いても、ボタンが「保存しています…」のまま無効であることを確認する（コードレビュー関連: `trigger='auto'` は `saving` を解除しない）。
+
+### 前提条件
+
+- 撮影可能な標準状態。撮影ボタンを押して `saving` にしてある（ボタン「保存しています…」）
+
+### 入力
+
+- 自動撮影の成功結果（`trigger='auto'`）を送る → 手動の成功結果（`trigger='manual'`）を送る
+
+### 期待結果
+
+- 自動の結果の後も、ボタンは「保存しています…」で無効。自動のトーストは表示される
+- 手動の結果の後で、ボタンは「撮影」で有効。トーストは手動の文言（MSG-020）
+
+## UT-CS-054 trigger がない・不明な結果は手動の結果として扱う
+
+- **ID**: UT-CS-054
+- **観点**: 異常値
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+`trigger` が欠けている（旧形式）・`'manual'` 以外の値（想定外）でも、`'auto'` でなければ手動の結果として `saving` を解除し、手動の文言を出すことを確認する。自動撮影で `label` が null の想定外の結果も、例外にならない。
+
+### 前提条件
+
+- 撮影ボタンを押して `saving` にしてある
+
+### 入力
+
+- A: `trigger` なしの成功結果
+- B: `trigger: 'other'` の成功結果
+- C: `trigger: 'auto'`、`label: null` の成功結果（保存中でない状態で）
+
+### 期待結果
+
+- A・B: `saving` が解除され、MSG-020 の文言
+- C: 例外なし。トーストは「自動で撮影しました（）: SNAP_….jpg」の形（ラベル欠けでも画面が崩れない）
+
+## UT-CS-055 自動撮影の保存中は撮影ボタンを押せず、文言は「撮影」のまま
+
+- **ID**: UT-CS-055
+- **観点**: 状態遷移
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+自動撮影の保存中（状態 `saving`）に押しても撮影は失敗するだけなので、撮影ボタンが無効になること、手動の「保存しています…」にはならないこと、保存が終わる（`waiting`）と有効に戻ることを確認する（コードレビュー [低]）。
+
+### 前提条件
+
+- 撮影可能な標準状態で `autoOn`
+
+### 入力
+
+- `onAutoCaptureStatus('saving')` → ボタンを押す → `onAutoCaptureStatus('waiting')` → ボタンを押す
+
+### 期待結果
+
+- `saving` の間: ボタンが無効。押しても `Commands.takePhoto` が呼ばれない。タイトルは「撮影」
+- `waiting` の後: ボタンが有効。押すと `Commands.takePhoto` が 1 回呼ばれる
+
+## UT-CS-056 自動撮影がオフなら、状態が saving でも撮影ボタンは無効にならない
+
+- **ID**: UT-CS-056
+- **観点**: 条件分岐
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+`autoSaving` は `autoOn` と状態 `saving` の両方が必要。ネイティブが `saving` を送ったままオフになった（タブ復帰の直後など）場合に、撮影ボタンが無効のまま残らないことを確認する。
+
+### 前提条件
+
+- 撮影可能な標準状態。`autoOn` で `saving` を受けた後、スイッチをオフにする
+
+### 入力
+
+- スイッチをオフ（保存成功）
+
+### 期待結果
+
+- 撮影ボタンが有効（ほかの無効条件がなければ）。`Commands.takePhoto` を呼べる
+
+## UT-CS-057 自動撮影中（watching / waiting）も、手動の撮影ボタンで撮影できる
+
+- **ID**: UT-CS-057
+- **観点**: 正常値
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+受け入れ条件「自動撮影中も手動の撮影ボタンで撮影できる」。`watching` / `waiting` / `loading` の各状態で、撮影ボタンが有効で、押すと `takePhoto` と保存中の表示になることを確認する。
+
+### 前提条件
+
+- 撮影可能な標準状態で `autoOn`
+
+### 入力
+
+- `watching`、`waiting`、`loading` のそれぞれを受けた状態で、ボタンを押す
+
+### 期待結果
+
+- ボタンが有効。押すと `Commands.takePhoto` が 1 回、ボタンが「保存しています…」になる
+
+## UT-CS-058 フォルダ未設定のときは、自動撮影の保存値がオンでも監視せず、案内を出す
+
+- **ID**: UT-CS-058
+- **観点**: 組み合わせ
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+保存値が `enabled = true`・ラベルありでも、フォルダ未設定なら `autoCapture = false`、スイッチは無効でオフ表示、MSG-002 の案内が出て、状態文言が出ないことを確認する。
+
+### 前提条件
+
+- フォルダ未設定、`{ enabled: true, labels: ['dog'] }` 保存済み
+
+### 入力
+
+- `render` → 読み込みを進める
+
+### 期待結果
+
+- `autoCapture === false`、スイッチは無効で `value === false`
+- 「撮影するには、設定画面で保存先フォルダを選んでください」の案内がある
+- `auto-capture-status` が存在しない
+
+## UT-CS-059 権限がないときは、自動撮影の操作を出さない
+
+- **ID**: UT-CS-059
+- **観点**: 条件分岐
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+権限が `granted` でないとき、権限の案内だけが表示され、自動撮影のスイッチ・対象ボタン・`LabelPicker` が出ないこと、およびフックが読み込みに失敗しても画面が落ちないことを確認する。
+
+### 前提条件
+
+- `permission = 'denied'`
+
+### 入力
+
+- `render`
+
+### 期待結果
+
+- `auto-capture-switch`・`auto-capture-pick`・`label-picker` が存在しない
+- 権限の案内（`camera-permission`）が表示される
+
+## UT-CS-060 アンマウントしても、自動撮影の読み込み・保存の完了で警告が出ない
+
+- **ID**: UT-CS-060
+- **観点**: 非同期処理
+- **実行手段**: jest
+- **理由**: -
+
+### 概要
+
+`getModelLabels`・`getAutoCaptureSettings`・`saveAutoCaptureSettings` が未決着のままアンマウントし、後から決着しても `act` の警告・例外が出ないことを確認する（UT-CS-017 の自動撮影版）。
+
+### 前提条件
+
+- 3 つの呼び出しが未決着の Promise
+
+### 入力
+
+- `render` → スイッチ操作で保存を開始 → `unmount()` → 3 つを resolve（別ケース: reject）
+
+### 期待結果
+
+- `console.error`・`act` の警告がない

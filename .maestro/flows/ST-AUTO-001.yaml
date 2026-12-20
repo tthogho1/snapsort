@@ -1,0 +1,45 @@
+appId: com.snapsort
+name: ST-AUTO-001 カメラ画面に自動撮影のスイッチと「対象を選ぶ」があり、初期状態では対象未選択でオンにできない
+tags:
+  - system
+  - auto-capture
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-001（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 後始末と「写真が 0 枚」の確認: snap-files.sh expect 0（auto-run-case.sh が実行）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+
+# 手順 2: 「自動撮影」の文字・スイッチ（オフ・押せない）・「対象を選ぶ」・案内・「撮影」ボタン。状態の表示は出ない
+- assertVisible: "自動撮影"
+- assertVisible:
+    id: auto-capture-switch
+    checked: false
+    enabled: false
+- assertVisible:
+    id: auto-capture-pick
+    text: "対象を選ぶ"
+- assertVisible:
+    id: auto-capture-labels
+    text: "自動撮影する対象を選んでください"
+- assertVisible:
+    id: shutter-button
+    text: "撮影"
+- assertNotVisible:
+    id: auto-capture-status
+- assertNotVisible: "自動撮影: 準備しています…"
+
+# 手順 3: スイッチを押してもオンにならない。アプリは終了しない
+- tapOn:
+    id: auto-capture-switch
+- assertVisible:
+    id: auto-capture-switch
+    checked: false
+- assertNotVisible:
+    id: auto-capture-status
+- assertVisible:
+    id: camera-screen
+- takeScreenshot: ST-AUTO-001_END

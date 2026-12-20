@@ -1,0 +1,6 @@
+appId: com.snapsort
+---
+# 自動撮影のメッセージ（数秒だけ出る）が消えるのを待つ。
+- extendedWaitUntil:
+    notVisible: "自動で撮影しました.*"
+    timeout: 15000

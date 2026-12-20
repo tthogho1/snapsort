@@ -378,3 +378,240 @@ ID プール ID が未設定（`null`）から設定されるときも「変わ�
 ### 期待結果
 
 - 読み出した値が入力と完全に一致する
+
+## 自動撮影の設定（O-05。2026-12-20 追加）
+
+- 対象機能: 自動撮影（changes/20261220-auto-capture）
+- 対象: `data/SettingsRepository.kt` の `autoCapture`（Flow）、`currentAutoCapture`、`saveAutoCapture`、`AutoCaptureSettings`、キー `auto_capture_enabled` / `auto_capture_labels`
+- インプット: 詳細設計書 4-2（`auto_capture_enabled`: Boolean、既定 false。`auto_capture_labels`: String Set、既定 空。順序は持たない）。実装コメント: 自動撮影の設定は設定画面の保存と別で、一括処理を妨げない
+
+### 追加分の方針
+
+- 既存分と同じく、DataStore（Preferences）を実物のまま使い、テストごとの一時ファイル（`@TempDir`）と `TestScope` を渡す。素の JUnit 5 で JVM 上で実行する（実行手段: junit）。
+- `labels` は Set であり、DataStore は順序を保たない。比較は集合の等価（順序を見ない）で行う。順序が必要な表示は `SnapSortModule` の責務（snap-sort-module.md）。
+- キー名は利用者の設定が消えないよう固定されている（詳細設計 4-2）ため、ファイルの中身（`Preferences` のキー名と型）でも確認する。
+- 対象外: モデルにないラベルを捨てる処理（`SnapSortModule`）、JS との変換（mappers.md）。
+
+### 追加分のテストデータ方針
+
+- 標準の自動撮影の設定: `AutoCaptureSettings(enabled = true, labels = setOf("dog","cat"))`。
+- 既存の標準 `S3Settings` / フォルダ（本書の 2 章）を、独立性の確認に使う。
+- テストごとに新しい一時ファイルでストアを作り、順序依存をなくす。
+
+## UT-SET-016 何も保存していないときは、オフ・ラベルなしを返す
+
+- **ID**: UT-SET-016
+- **観点**: NULL/None処理
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+空のストアと、自動撮影の設定を持たない旧バージョンのストア（S3 設定だけ保存済み）の両方で、既定値になることを確認する。
+
+### 前提条件
+
+- A: 空のストア
+- B: `saveS3`・`saveTargetFolder` だけ保存済み
+
+### 入力
+
+- `repo.currentAutoCapture()` と、`repo.autoCapture.first()`
+
+### 期待結果
+
+- 両方で `AutoCaptureSettings(enabled = false, labels = emptySet())`
+
+## UT-SET-017 saveAutoCapture で保存した設定を、同じ内容で読み出せる
+
+- **ID**: UT-SET-017
+- **観点**: 正常値
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+保存と読み出しの往復を確認する。
+
+### 前提条件
+
+- 空のストア
+
+### 入力
+
+- `saveAutoCapture(AutoCaptureSettings(true, setOf("dog","cat")))` → `currentAutoCapture()`
+
+### 期待結果
+
+- `enabled == true`、`labels == setOf("dog","cat")`（集合として等しい）
+
+## UT-SET-018 上書きできる（オン→オフ、ラベルの置き換え、空にする）
+
+- **ID**: UT-SET-018
+- **観点**: 状態遷移
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+2 回目の保存が 1 回目を完全に置き換えること（ラベルが足されない）を確認する。
+
+### 前提条件
+
+- `AutoCaptureSettings(true, setOf("dog","cat"))` を保存済み
+
+### 入力
+
+- A: `AutoCaptureSettings(false, setOf("dog","cat"))`
+- B: `AutoCaptureSettings(true, setOf("person"))`
+- C: `AutoCaptureSettings(false, emptySet())`
+
+（それぞれ独立に、保存済みの状態から保存して読み出す）
+
+### 期待結果
+
+- A: `enabled == false`、ラベルは維持
+- B: ラベルが `{"person"}` のみ（`dog`・`cat` は残らない）
+- C: `labels` が空集合（キーが空のまま読める）、`enabled == false`
+
+## UT-SET-019 キー名と型が詳細設計 4-2 のとおりに固定されている
+
+- **ID**: UT-SET-019
+- **観点**: 出力の正確性
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+保存したファイルの `Preferences` に、`auto_capture_enabled`（Boolean）と `auto_capture_labels`（String Set）で入っていることを確認する。
+
+### 前提条件
+
+- `saveAutoCapture(AutoCaptureSettings(true, setOf("dog","cat")))` 済み
+
+### 入力
+
+- ストアの `data.first()`（`Preferences`）から、`booleanPreferencesKey("auto_capture_enabled")` と `stringSetPreferencesKey("auto_capture_labels")` を読む
+
+### 期待結果
+
+- `true` と `setOf("dog","cat")`
+
+## UT-SET-020 自動撮影の設定は、S3 設定・フォルダ・ゲスト ID と互いに影響しない
+
+- **ID**: UT-SET-020
+- **観点**: 組み合わせ
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`saveAutoCapture` が既存の設定を変えず、`saveS3`・`saveTargetFolder`・`saveCognitoIdentityId` / `clearCognitoIdentityId` が自動撮影の設定を変えないことを確認する。ID プールの変更によるゲスト ID のクリア（UT-SET-006）にも巻き込まれない。
+
+### 前提条件
+
+- 標準の S3 設定・フォルダ・ゲスト ID と、標準の自動撮影の設定を保存済み
+
+### 入力
+
+- A: `saveAutoCapture(AutoCaptureSettings(false, setOf("cat")))` の後に `current()`
+- B: `saveS3(別の ID プール)`・`saveTargetFolder(…)`・`clearCognitoIdentityId()` の後に `currentAutoCapture()`
+
+### 期待結果
+
+- A: `current()` のフォルダ・S3 の 5 項目・ゲスト ID・しきい値が変わらない（`isComplete` も同じ）
+- B: `currentAutoCapture()` が標準の自動撮影の設定のまま
+
+## UT-SET-021 enabled と labels は 1 回の書き込みで同時に変わる
+
+- **ID**: UT-SET-021
+- **観点**: 状態遷移
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`saveAutoCapture` が 1 回の `edit` で両方を書くため、`autoCapture` の Flow が「新しい enabled と古い labels」のような中途半端な値を流さないことを確認する。
+
+### 前提条件
+
+- `AutoCaptureSettings(false, setOf("dog"))` を保存済み。Flow の流す値をすべて記録する
+
+### 入力
+
+- `saveAutoCapture(AutoCaptureSettings(true, setOf("cat")))`
+
+### 期待結果
+
+- 記録された値が `(false,{"dog"})` → `(true,{"cat"})` の 2 つだけ（`(true,{"dog"})` や `(false,{"cat"})` を含まない）
+
+## UT-SET-022 autoCapture の Flow は保存のたびに最新の値を流す
+
+- **ID**: UT-SET-022
+- **観点**: 非同期処理
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+購読中に保存されるたび、新しい値が流れ、続けて同じ値を保存しても結果が変わらないことを確認する。
+
+### 前提条件
+
+- Flow を購読して値を記録する
+
+### 入力
+
+- 保存 3 回: `(true,{"dog"})`、`(true,{"dog"})`（同じ）、`(false,{"dog"})`
+
+### 期待結果
+
+- 最後に流れた値が `(false,{"dog"})`
+- 初期値（`(false,{})`）の後、`(true,{"dog"})`、`(false,{"dog"})` が流れる（同じ内容の保存では結果が変わらない）
+
+## UT-SET-023 別のインスタンスでも同じファイルから同じ値を読める
+
+- **ID**: UT-SET-023
+- **観点**: 冪等性
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+アプリの再起動を想定し、同じファイルを開いた別の `SettingsRepository` で自動撮影の設定が復元されることを確認する（受け入れ条件: 再起動しても選んだ内容が残る）。
+
+### 前提条件
+
+- 1 つ目のインスタンスで標準の自動撮影の設定を保存し、ストアを閉じる
+
+### 入力
+
+- 同じ一時ファイルから新しいストア・`SettingsRepository` を作り、`currentAutoCapture()`
+
+### 期待結果
+
+- `AutoCaptureSettings(true, setOf("dog","cat"))`
+
+## UT-SET-024 日本語・空白・記号を含むラベルと、80 件のラベルを保存できる
+
+- **ID**: UT-SET-024
+- **観点**: 文字コード・特殊文字
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+独自モデルのラベル名と、COCO 80 クラスすべてを選んだ場合を、欠けや文字化けなく往復できることを確認する。
+
+### 前提条件
+
+- A: `setOf("猫","traffic light","a,b","🐱")`
+- B: `COCO 80 クラスの名前すべて（テストデータとして固定の 80 個）`
+
+### 入力
+
+- `saveAutoCapture(AutoCaptureSettings(true, labels))` → `currentAutoCapture()`
+
+### 期待結果
+
+- A・B とも、読み出した `labels` が保存した集合と等しい（B は 80 件）

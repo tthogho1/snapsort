@@ -9,7 +9,9 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
+import androidx.camera.core.Preview
 import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.lifecycle.LifecycleOwner
@@ -19,15 +21,24 @@ import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.JavaOnlyArray
 import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.UIManagerHelper
+import com.facebook.react.uimanager.annotations.ReactProp
 import com.facebook.react.uimanager.events.Event
 import com.facebook.react.uimanager.events.EventDispatcher
 import com.google.common.util.concurrent.ListenableFuture
+import com.snapsort.camera.AutoCaptureState
+import com.snapsort.camera.AutoCaptureTargets
 import com.snapsort.camera.CaptureOutcome
+import com.snapsort.camera.FrameAnalyzer
 import com.snapsort.camera.PhotoCapturer
 import com.snapsort.common.AppLogger
 import com.snapsort.common.ErrorCode
+import com.snapsort.data.Settings
+import com.snapsort.inference.TargetHit
+import com.snapsort.inference.YoloDetector
+import com.snapsort.testutil.AutoCaptureFakes
 import com.snapsort.testutil.LogBox
 import com.snapsort.testutil.TestClock
 import io.mockk.Runs
@@ -36,6 +47,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
+import io.mockk.mockkConstructor
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.slot
@@ -65,7 +77,13 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.lang.reflect.Method
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import androidx.camera.core.CameraState.Type as T
 
 /**
@@ -163,7 +181,7 @@ class SnapCameraViewTest {
         ok: Boolean,
         fileName: String?,
         errorCode: String?,
-    ) = mapOf("ok" to ok, "fileName" to fileName, "errorCode" to errorCode)
+    ) = mapOf("ok" to ok, "fileName" to fileName, "errorCode" to errorCode, "trigger" to "manual", "label" to null)
 
     private fun failed(code: ErrorCode) = result(false, null, code.code)
 
@@ -451,12 +469,12 @@ class SnapCameraViewTest {
 
     @Test
     fun `UT-SCV-010 CaptureResultEvent は保存できた結果のデータ`() {
-        val event = CaptureResultEvent(SURFACE, TAG, CaptureOutcome.Saved(SAVED))
+        val event = CaptureResultEvent(SURFACE, TAG, CaptureOutcome.Saved(SAVED), CaptureTrigger.Manual)
 
         val d = data(event)
 
         assertEquals("UT-SCV-010 data", savedData(), d)
-        assertEquals("UT-SCV-010 keys", setOf("ok", "fileName", "errorCode"), d.keys)
+        assertEquals("UT-SCV-010 keys", setOf("ok", "fileName", "errorCode", "trigger", "label"), d.keys)
     }
 
     @Test
@@ -469,9 +487,9 @@ class SnapCameraViewTest {
                 ErrorCode.FOLDER_PERMISSION_LOST,
             )
         for (code in codes) {
-            val d = data(CaptureResultEvent(SURFACE, TAG, CaptureOutcome.Failed(code)))
+            val d = data(CaptureResultEvent(SURFACE, TAG, CaptureOutcome.Failed(code), CaptureTrigger.Manual))
             assertEquals("UT-SCV-011 $code", failed(code), d)
-            assertEquals("UT-SCV-011 $code keys", setOf("ok", "fileName", "errorCode"), d.keys)
+            assertEquals("UT-SCV-011 $code keys", setOf("ok", "fileName", "errorCode", "trigger", "label"), d.keys)
             assertEquals("UT-SCV-011 $code string", code.name, d["errorCode"])
         }
     }
@@ -489,7 +507,7 @@ class SnapCameraViewTest {
         }
         assertEquals("UT-SCV-012 NAME", "topCameraError", CameraErrorEvent.NAME)
         assertEquals("UT-SCV-012 result NAME", "topCaptureResult", CaptureResultEvent.NAME)
-        val result = CaptureResultEvent(SURFACE, TAG, CaptureOutcome.Saved(SAVED))
+        val result = CaptureResultEvent(SURFACE, TAG, CaptureOutcome.Saved(SAVED), CaptureTrigger.Manual)
         assertEquals("UT-SCV-012 result name", CaptureResultEvent.NAME, eventName(result))
         assertEquals("UT-SCV-012 result surfaceId", SURFACE, intOf(result, "getSurfaceId"))
         assertEquals("UT-SCV-012 result viewTag", TAG, intOf(result, "getViewTag"))
@@ -510,6 +528,7 @@ class SnapCameraViewTest {
                 "topCaptureResult" to mapOf("registrationName" to "onCaptureResult"),
                 "topCameraError" to mapOf("registrationName" to "onCameraError"),
                 "topCameraReadyChange" to mapOf("registrationName" to "onCameraReadyChange"),
+                "topAutoCaptureStatus" to mapOf("registrationName" to "onAutoCaptureStatus"),
             ),
             registered,
         )
@@ -795,8 +814,8 @@ class SnapCameraViewTest {
             mapOf("registrationName" to "onCameraReadyChange"),
             registered[CameraReadyChangeEvent.NAME],
         )
-        val names = listOf(CaptureResultEvent.NAME, CameraErrorEvent.NAME, CameraReadyChangeEvent.NAME)
-        assertEquals("UT-SCV-029 distinct names", 3, names.toSet().size)
+        val names = listOf(CaptureResultEvent.NAME, CameraErrorEvent.NAME, CameraReadyChangeEvent.NAME, AutoCaptureStatusEvent.NAME)
+        assertEquals("UT-SCV-029 distinct names", 4, names.toSet().size)
         assertEquals("UT-SCV-029 keys", names.toSet(), registered.keys)
         assertEquals("UT-SCV-029 NAME", "topCameraReadyChange", CameraReadyChangeEvent.NAME)
     }
@@ -889,6 +908,865 @@ class SnapCameraViewTest {
             assertTrue("UT-SCV-031 $label observed", c.live.hasObservers())
             assertEquals("UT-SCV-031 $label ready", listOf<Any?>(true), readyValues())
             assertNotNull("UT-SCV-031 $label imageCapture", imageCapture(c.view))
+        }
+    }
+
+    // ======================================================================================
+    // Auto-capture (O-05, 2026-12-20): UT-SCV-032..055
+    //
+    // - `active` and `imageAnalysis` (and `provider`) are set by reflection, like `imageCapture`.
+    // - FrameAnalyzer is the real class. Its callbacks (`onState`, `onFire`) and `isBusy` are read from its
+    //   private constructor fields and called by the test, as if the analysis thread called them.
+    // - The analyzer's posts need an attached view, so the view is added to a resumed Activity;
+    //   `idle()` then runs them. The coroutine side (capture) is advanced with `advance()`.
+    // - `rearm()` is checked through FrameAnalyzer's private `rearmRequested` flag (true until the next frame).
+    // ======================================================================================
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> readField(
+        target: Any,
+        name: String,
+    ): T {
+        var c: Class<*>? = target.javaClass
+        while (c != null) {
+            try {
+                return c.getDeclaredField(name).apply { isAccessible = true }.get(target) as T
+            } catch (e: NoSuchFieldException) {
+                c = c.superclass
+            }
+        }
+        error("no field $name on ${target.javaClass}")
+    }
+
+    private fun writeField(
+        target: Any,
+        name: String,
+        value: Any?,
+    ) {
+        var c: Class<*>? = target.javaClass
+        while (c != null) {
+            try {
+                c.getDeclaredField(name).apply { isAccessible = true }.set(target, value)
+                return
+            } catch (e: NoSuchFieldException) {
+                c = c.superclass
+            }
+        }
+        error("no field $name on ${target.javaClass}")
+    }
+
+    private val catHit = TargetHit("cat", 0.9f)
+    private val savedAuto = "SNAP_20261220_101500.jpg"
+
+    private fun FrameAnalyzer.fire(hit: TargetHit = catHit) = readField<(TargetHit) -> Unit>(this, "onFire")(hit)
+
+    private fun FrameAnalyzer.state(
+        state: AutoCaptureState,
+        error: ErrorCode? = null,
+    ) = readField<(AutoCaptureState, ErrorCode?) -> Unit>(this, "onState")(state, error)
+
+    private fun FrameAnalyzer.busyNow(): Boolean = readField<() -> Boolean>(this, "isBusy")()
+
+    private fun FrameAnalyzer.rearmPending(): Boolean = readField(this, "rearmRequested")
+
+    private fun statusEvents() = events.filter { eventName(it) == AutoCaptureStatusEvent.NAME }.map { data(it) }
+
+    private fun statusStates() = statusEvents().map { it["state"] }
+
+    private fun trace(): List<String> =
+        events.map {
+            when (eventName(it)) {
+                AutoCaptureStatusEvent.NAME -> "status:" + data(it)["state"]
+                CaptureResultEvent.NAME -> "result"
+                else -> eventName(it)
+            }
+        }
+
+    private fun autoResult(
+        ok: Boolean,
+        fileName: String?,
+        errorCode: String?,
+        trigger: String,
+        label: String?,
+    ) = mapOf("ok" to ok, "fileName" to fileName, "errorCode" to errorCode, "trigger" to trigger, "label" to label)
+
+    /** A view with the auto-capture pieces injected: a mock ImageAnalysis, a counting detector factory. */
+    private inner class AutoRig(
+        active: Boolean = true,
+        bound: Boolean = true,
+    ) {
+        val capturer = mockk<PhotoCapturer>()
+        val logs = LogBox()
+        val reactApp = mockk<ReactApplicationContext>(relaxed = true)
+        val context = ThemedReactContext(reactApp, ApplicationProvider.getApplicationContext<Context>())
+        val newDetectorCalls = AtomicInteger()
+        val detectors = CopyOnWriteArrayList<YoloDetector>()
+        val closeThreads = CopyOnWriteArrayList<Thread>()
+        val view =
+            SnapCameraView(
+                context,
+                capturer,
+                logs.logger(TestClock()),
+                newDetector = {
+                    newDetectorCalls.incrementAndGet()
+                    AutoCaptureFakes
+                        .detector()
+                        .also { d ->
+                            every { d.close() } answers { closeThreads += Thread.currentThread() }
+                            detectors += d
+                        }
+                },
+            ).apply { id = TAG }
+        val analysis = mockk<ImageAnalysis>(relaxed = true)
+        val analyzers = CopyOnWriteArrayList<FrameAnalyzer>()
+        val executors = CopyOnWriteArrayList<Executor>()
+        val provider = mockk<ProcessCameraProvider>(relaxed = true)
+
+        init {
+            every { analysis.setAnalyzer(any(), any()) } answers {
+                executors += firstArg<Executor>()
+                analyzers += secondArg<ImageAnalysis.Analyzer>() as FrameAnalyzer
+            }
+            // Posts from the analysis thread need an attached view.
+            Robolectric.buildActivity(ComponentActivity::class.java).setup().get().setContentView(view)
+            writeField(view, "active", active)
+            writeField(view, "provider", provider)
+            if (bound) writeField(view, "imageAnalysis", analysis)
+        }
+
+        val analyzer: FrameAnalyzer get() = analyzers.last()
+        val executor: ThreadPoolExecutor get() = readField(view, "analysisExecutor")
+        val targets: AtomicReference<AutoCaptureTargets> get() = readField(view, "targets")
+
+        fun ready() = setImageCapture(view, mockk<ImageCapture>(relaxed = true))
+
+        fun start(labels: Set<String> = setOf("cat", "dog")) {
+            view.setAutoCapture(true)
+            view.setTargetLabels(labels)
+        }
+
+        /** One frame through the real analyzer on this thread: loads the model, reports LOADING/WATCHING. */
+        fun analyzeFrame(on: FrameAnalyzer = analyzer) = on.analyze(AutoCaptureFakes.imageProxy())
+
+        /** The model is loaded and the screen was told (autoState is no longer OFF). */
+        fun startLoaded() {
+            start()
+            analyzeFrame()
+            idle()
+        }
+
+        fun clearEvents() = events.clear()
+    }
+
+    // ---- 3-10. analyzer start and stop ----
+
+    @Test
+    fun `UT-SCV-032 analyzer は 4 つの条件がすべてそろったときだけ開始する`() {
+        data class Case(
+            val name: String,
+            val active: Boolean,
+            val bound: Boolean,
+            val autoCapture: Boolean,
+            val labels: Set<String>,
+            val expectStart: Boolean,
+        )
+        val cases =
+            listOf(
+                Case("A inactive", active = false, bound = true, autoCapture = true, labels = setOf("cat"), expectStart = false),
+                Case("B autoCapture off", active = true, bound = true, autoCapture = false, labels = setOf("cat"), expectStart = false),
+                Case("C no labels", active = true, bound = true, autoCapture = true, labels = emptySet(), expectStart = false),
+                Case("D not bound", active = true, bound = false, autoCapture = true, labels = setOf("cat"), expectStart = false),
+                Case("E all met", active = true, bound = true, autoCapture = true, labels = setOf("cat"), expectStart = true),
+            )
+        for (c in cases) {
+            events.clear()
+            val rig = AutoRig(active = c.active, bound = c.bound)
+
+            if (c.autoCapture) rig.view.setAutoCapture(true)
+            rig.view.setTargetLabels(c.labels)
+            idle()
+
+            val count = if (c.expectStart) 1 else 0
+            verify(exactly = count) { rig.analysis.setAnalyzer(any(), any()) }
+            if (c.expectStart) {
+                assertSame("UT-SCV-032 ${c.name} executor", rig.executor, rig.executors.single())
+            } else {
+                assertTrue("UT-SCV-032 ${c.name} no status events", statusEvents().isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `UT-SCV-033 props を設定する順序に関係なく開始し、同じ値の再設定では二重に開始しない`() {
+        val a = AutoRig()
+        a.view.setAutoCapture(true)
+        a.view.setTargetLabels(setOf("cat"))
+        a.view.setAutoCapture(true)
+        a.view.setTargetLabels(setOf("cat"))
+        verify(exactly = 1) { a.analysis.setAnalyzer(any(), any()) }
+        verify(exactly = 0) { a.analysis.clearAnalyzer() }
+
+        val b = AutoRig()
+        b.view.setTargetLabels(setOf("cat"))
+        b.view.setAutoCapture(true)
+        verify(exactly = 1) { b.analysis.setAnalyzer(any(), any()) }
+        verify(exactly = 0) { b.analysis.clearAnalyzer() }
+    }
+
+    @Test
+    fun `UT-SCV-034 autoCapture を false にすると停止し、モデルを解析スレッドで閉じ、off を通知する`() {
+        val rig = AutoRig()
+        rig.startLoaded()
+        val detector = rig.detectors.single()
+        events.clear()
+        val release = CountDownLatch(1)
+        rig.executor.execute { release.await(5, TimeUnit.SECONDS) }
+
+        rig.view.setAutoCapture(false)
+        idle()
+
+        verify(exactly = 1) { rig.analysis.clearAnalyzer() }
+        verify(exactly = 0) { detector.close() }
+
+        release.countDown()
+        verify(exactly = 1, timeout = 5000) { detector.close() }
+        assertFalse("UT-SCV-034 closed on the analysis thread", rig.closeThreads.single() === Thread.currentThread())
+        val off = statusEvents().filter { it["state"] == "off" }
+        assertEquals("UT-SCV-034 off count", 1, off.size)
+        assertNull("UT-SCV-034 off errorCode", off[0]["errorCode"])
+    }
+
+    @Test
+    fun `UT-SCV-035 ラベルが空になる、active が false になる場合も同様に停止する`() {
+        // A: the labels become empty
+        val a = AutoRig()
+        a.startLoaded()
+        events.clear()
+        a.view.setTargetLabels(emptySet())
+        idle()
+        verify(exactly = 1) { a.analysis.clearAnalyzer() }
+        verify(exactly = 1, timeout = 5000) { a.detectors.single().close() }
+        assertEquals("UT-SCV-035 A off", 1, statusStates().count { it == "off" })
+
+        // B: the tab is left (setActive(false) -> unbind)
+        events.clear()
+        val b = AutoRig()
+        b.startLoaded()
+        events.clear()
+        b.view.setActive(false)
+        idle()
+        verify(exactly = 1) { b.analysis.clearAnalyzer() }
+        verify(exactly = 1, timeout = 5000) { b.detectors.single().close() }
+        assertEquals("UT-SCV-035 B off", 1, statusStates().count { it == "off" })
+        verify(exactly = 1) { b.provider.unbindAll() }
+    }
+
+    @Test
+    fun `UT-SCV-036 停止後に再開すると、新しい analyzer とモデルを使う`() {
+        val rig = AutoRig()
+        rig.startLoaded()
+        val first = rig.analyzer
+        rig.view.setAutoCapture(false)
+        idle()
+
+        rig.view.setAutoCapture(true)
+        rig.analyzeFrame()
+
+        verify(exactly = 2) { rig.analysis.setAnalyzer(any(), any()) }
+        assertEquals("UT-SCV-036 analyzers", 2, rig.analyzers.size)
+        assertNotSame("UT-SCV-036 new instance", first, rig.analyzers[1])
+        assertEquals("UT-SCV-036 newDetector", 2, rig.newDetectorCalls.get())
+    }
+
+    @Test
+    fun `UT-SCV-037 release（ビューの破棄）は停止するが、off を通知しない`() {
+        val rig = AutoRig()
+        rig.startLoaded()
+        events.clear()
+
+        rig.view.release()
+        idle()
+
+        verify(exactly = 1) { rig.analysis.clearAnalyzer() }
+        verify(exactly = 1, timeout = 5000) { rig.detectors.single().close() }
+        assertTrue("UT-SCV-037 no status events: ${statusStates()}", statusEvents().isEmpty())
+    }
+
+    @Test
+    fun `UT-SCV-038 対象ラベル・しきい値の変更は、analyzer を作り直さずに共有の値を差し替える`() {
+        // A: same set in another order -> not replaced
+        val a = AutoRig()
+        a.start(setOf("cat", "dog"))
+        val a0 = a.targets.get()
+        a.view.setTargetLabels(linkedSetOf("dog", "cat"))
+        assertSame("UT-SCV-038 A", a0, a.targets.get())
+        verify(exactly = 1) { a.analysis.setAnalyzer(any(), any()) }
+        verify(exactly = 0) { a.analysis.clearAnalyzer() }
+
+        // B: other labels -> replaced as a whole, threshold kept
+        val b = AutoRig()
+        b.start(setOf("cat", "dog"))
+        val b0 = b.targets.get()
+        b.view.setTargetLabels(setOf("cat"))
+        assertNotSame("UT-SCV-038 B instance", b0, b.targets.get())
+        assertEquals("UT-SCV-038 B labels", setOf("cat"), b.targets.get().labels)
+        assertEquals("UT-SCV-038 B threshold", b0.threshold, b.targets.get().threshold, 0f)
+        verify(exactly = 1) { b.analysis.setAnalyzer(any(), any()) }
+        verify(exactly = 0) { b.analysis.clearAnalyzer() }
+
+        // C: the same threshold -> not replaced; a new one -> replaced, labels kept
+        val c = AutoRig()
+        c.start(setOf("cat", "dog"))
+        val c0 = c.targets.get()
+        c.view.setThreshold(0.5f)
+        assertSame("UT-SCV-038 C same", c0, c.targets.get())
+        c.view.setThreshold(0.7f)
+        assertNotSame("UT-SCV-038 C instance", c0, c.targets.get())
+        assertEquals("UT-SCV-038 C threshold", 0.7f, c.targets.get().threshold, 0f)
+        assertEquals("UT-SCV-038 C labels", setOf("cat", "dog"), c.targets.get().labels)
+        verify(exactly = 1) { c.analysis.setAnalyzer(any(), any()) }
+        verify(exactly = 0) { c.analysis.clearAnalyzer() }
+
+        // D: the initial value
+        val d = AutoRig()
+        assertEquals("UT-SCV-038 D labels", emptySet<String>(), d.targets.get().labels)
+        assertEquals("UT-SCV-038 D threshold", Settings.DEFAULT_THRESHOLD, d.targets.get().threshold, 0f)
+    }
+
+    @Test
+    fun `UT-SCV-039 しきい値の変更だけでは analyzer を開始・停止しない`() {
+        val a = AutoRig()
+        a.view.setThreshold(0.8f)
+        verify(exactly = 0) { a.analysis.setAnalyzer(any(), any()) }
+
+        val b = AutoRig()
+        b.start()
+        b.view.setThreshold(0.8f)
+        verify(exactly = 0) { b.analysis.clearAnalyzer() }
+    }
+
+    // ---- 3-11. notifications from the analysis thread ----
+
+    @Test
+    fun `UT-SCV-040 止めた analyzer の遅れた通知（状態・発火）は無視する`() {
+        // A: notifications are posted, then the analyzer is stopped before the main looper runs them
+        val a = AutoRig().also { it.ready() }
+        coEvery { a.capturer.capture(any()) } returns CaptureOutcome.Saved(savedAuto)
+        a.start()
+        a.analyzer.state(AutoCaptureState.LOADING)
+        idle()
+        events.clear()
+        val first = a.analyzer
+        first.state(AutoCaptureState.WATCHING)
+        first.fire()
+
+        a.view.setAutoCapture(false)
+        idle()
+        advance()
+
+        assertEquals("UT-SCV-040 A statuses", listOf<Any?>("off"), statusStates())
+        coVerify(exactly = 0) { a.capturer.capture(any()) }
+        assertTrue("UT-SCV-040 A no result", resultEvents().isEmpty())
+
+        // B: the old analyzer's fire arrives while a new analyzer runs
+        events.clear()
+        val b = AutoRig().also { it.ready() }
+        coEvery { b.capturer.capture(any()) } returns CaptureOutcome.Saved(savedAuto)
+        b.start()
+        val old = b.analyzer
+        b.view.setAutoCapture(false)
+        b.view.setAutoCapture(true)
+        assertNotSame("UT-SCV-040 B new analyzer", old, b.analyzer)
+        events.clear()
+
+        old.fire()
+        idle()
+        advance()
+
+        coVerify(exactly = 0) { b.capturer.capture(any()) }
+        assertTrue("UT-SCV-040 B no events: ${trace()}", events.isEmpty())
+    }
+
+    @Test
+    fun `UT-SCV-041 analyzer の状態通知を onAutoCaptureStatus に変換し、同じ状態を繰り返し送らない`() {
+        val rig = AutoRig()
+        rig.start()
+        val sequence =
+            listOf<Pair<AutoCaptureState, ErrorCode?>>(
+                AutoCaptureState.LOADING to null,
+                AutoCaptureState.WATCHING to null,
+                AutoCaptureState.WATCHING to null,
+                AutoCaptureState.WAITING to null,
+                AutoCaptureState.ERROR to ErrorCode.MODEL_INVALID,
+                AutoCaptureState.ERROR to ErrorCode.MODEL_INVALID,
+            )
+        for ((state, error) in sequence) rig.analyzer.state(state, error)
+        idle()
+
+        assertEquals(
+            "UT-SCV-041 events",
+            listOf(
+                mapOf("state" to "loading", "errorCode" to null),
+                mapOf("state" to "watching", "errorCode" to null),
+                mapOf("state" to "waiting", "errorCode" to null),
+                mapOf("state" to "error", "errorCode" to "MODEL_INVALID"),
+                mapOf("state" to "error", "errorCode" to "MODEL_INVALID"),
+            ),
+            statusEvents(),
+        )
+    }
+
+    @Test
+    fun `UT-SCV-042 発火すると自動撮影を始め、saving と結果と waiting の順にイベントを送る`() {
+        val rig = AutoRig().also { it.ready() }
+        val gate = CompletableDeferred<CaptureOutcome>()
+        coEvery { rig.capturer.capture(any()) } coAnswers { gate.await() }
+        rig.start()
+
+        rig.analyzer.state(AutoCaptureState.WAITING)
+        rig.analyzer.fire(TargetHit("cat", 0.9f))
+        idle()
+        advance()
+
+        coVerify(exactly = 1) { rig.capturer.capture(any()) }
+        assertEquals("UT-SCV-042 before save finishes", listOf("status:waiting", "status:saving"), trace())
+
+        gate.complete(CaptureOutcome.Saved(savedAuto))
+        advance()
+
+        assertEquals("UT-SCV-042 trace", listOf("status:waiting", "status:saving", "result", "status:waiting"), trace())
+        assertEquals("UT-SCV-042 result", listOf(autoResult(true, savedAuto, null, "auto", "cat")), resultEvents().map { data(it) })
+    }
+
+    @Test
+    fun `UT-SCV-043 自動撮影の保存に失敗しても、結果を送り、待機に戻して再撮影しない`() {
+        val rig = AutoRig().also { it.ready() }
+        coEvery { rig.capturer.capture(any()) } returns CaptureOutcome.Failed(ErrorCode.E_CAPTURE_FAILED)
+        rig.start()
+
+        rig.analyzer.fire()
+        idle()
+        advance()
+
+        assertEquals(
+            "UT-SCV-043 result",
+            listOf(autoResult(false, null, "E_CAPTURE_FAILED", "auto", "cat")),
+            resultEvents().map { data(it) },
+        )
+        assertEquals("UT-SCV-043 last status", "waiting", statusStates().last())
+        assertFalse("UT-SCV-043 no rearm", rig.analyzer.rearmPending())
+        coVerify(exactly = 1) { rig.capturer.capture(any()) }
+    }
+
+    @Test
+    fun `UT-SCV-044 撮影を始められない発火は結果を送らず、rearm() で監視に戻す`() {
+        // A: a manual capture is saving
+        val a = AutoRig().also { it.ready() }
+        val gate = CompletableDeferred<CaptureOutcome>()
+        coEvery { a.capturer.capture(any()) } coAnswers { gate.await() }
+        a.start()
+        a.view.takePhoto()
+        advance()
+        a.analyzer.fire()
+        idle()
+        advance()
+
+        coVerify(exactly = 1) { a.capturer.capture(any()) }
+        assertTrue("UT-SCV-044 A rearm", a.analyzer.rearmPending())
+        assertTrue("UT-SCV-044 A no saving event", statusEvents().isEmpty())
+        assertTrue("UT-SCV-044 A no result yet", resultEvents().isEmpty())
+        gate.complete(CaptureOutcome.Saved(savedAuto))
+        advance()
+        assertEquals("UT-SCV-044 A manual result", listOf(autoResult(true, savedAuto, null, "manual", null)), resultEvents().map { data(it) })
+
+        // B: the camera has just stopped (no ImageCapture)
+        events.clear()
+        val b = AutoRig()
+        coEvery { b.capturer.capture(any()) } returns CaptureOutcome.Saved(savedAuto)
+        b.start()
+        b.analyzer.fire()
+        idle()
+        advance()
+
+        coVerify(exactly = 0) { b.capturer.capture(any()) }
+        assertTrue("UT-SCV-044 B rearm", b.analyzer.rearmPending())
+        assertTrue("UT-SCV-044 B no events: ${trace()}", events.isEmpty())
+    }
+
+    @Test
+    fun `UT-SCV-045 自動撮影の保存中に手動撮影を押すと、手動の失敗として結果を返す`() {
+        val rig = AutoRig().also { it.ready() }
+        val gate = CompletableDeferred<CaptureOutcome>()
+        coEvery { rig.capturer.capture(any()) } coAnswers { gate.await() }
+        rig.start()
+        rig.analyzer.fire()
+        idle()
+        advance()
+
+        rig.view.takePhoto()
+
+        assertEquals(
+            "UT-SCV-045 manual failure",
+            listOf(autoResult(false, null, "E_CAPTURE_FAILED", "manual", null)),
+            resultEvents().map { data(it) },
+        )
+        coVerify(exactly = 1) { rig.capturer.capture(any()) }
+
+        gate.complete(CaptureOutcome.Saved(savedAuto))
+        advance()
+        assertEquals(
+            "UT-SCV-045 auto result follows",
+            listOf(
+                autoResult(false, null, "E_CAPTURE_FAILED", "manual", null),
+                autoResult(true, savedAuto, null, "auto", "cat"),
+            ),
+            resultEvents().map { data(it) },
+        )
+    }
+
+    @Test
+    fun `UT-SCV-046 保存中は analyzer が busy を見る（保存の完了・失敗・取り消しで解除）`() {
+        val rig = AutoRig().also { it.ready() }
+        rig.start()
+        val busy: () -> Boolean = { rig.analyzer.busyNow() }
+        assertFalse("UT-SCV-046 before any save", busy())
+
+        // manual, saved (held open to look inside)
+        val gate = CompletableDeferred<CaptureOutcome>()
+        coEvery { rig.capturer.capture(any()) } coAnswers { gate.await() }
+        rig.view.takePhoto()
+        advance()
+        assertTrue("UT-SCV-046 manual saving", busy())
+        gate.complete(CaptureOutcome.Saved(savedAuto))
+        advance()
+        assertFalse("UT-SCV-046 manual done", busy())
+
+        // manual, failed
+        val seen = CopyOnWriteArrayList<Boolean>()
+        coEvery { rig.capturer.capture(any()) } coAnswers {
+            seen += busy()
+            CaptureOutcome.Failed(ErrorCode.E_CAPTURE_FAILED)
+        }
+        rig.view.takePhoto()
+        advance()
+        assertEquals("UT-SCV-046 busy while failing", listOf(true), seen.toList())
+        assertFalse("UT-SCV-046 manual failed", busy())
+
+        // an unexpected exception
+        seen.clear()
+        coEvery { rig.capturer.capture(any()) } coAnswers {
+            seen += busy()
+            throw IllegalStateException("boom")
+        }
+        rig.view.takePhoto()
+        advance()
+        assertEquals("UT-SCV-046 busy while crashing", listOf(true), seen.toList())
+        assertFalse("UT-SCV-046 crashed", busy())
+
+        // auto, saved
+        seen.clear()
+        coEvery { rig.capturer.capture(any()) } coAnswers {
+            seen += busy()
+            CaptureOutcome.Saved(savedAuto)
+        }
+        rig.analyzer.fire()
+        idle()
+        advance()
+        assertEquals("UT-SCV-046 busy while auto saving", listOf(true), seen.toList())
+        assertFalse("UT-SCV-046 auto done", busy())
+    }
+
+    @Test
+    fun `UT-SCV-047 release 後は自動撮影の結果・状態イベントを送らない`() {
+        val rig = AutoRig().also { it.ready() }
+        val gate = CompletableDeferred<CaptureOutcome>()
+        coEvery { rig.capturer.capture(any()) } coAnswers { gate.await() }
+        rig.start()
+        rig.analyzer.fire()
+        idle()
+        advance()
+        events.clear()
+
+        rig.view.release()
+        gate.complete(CaptureOutcome.Saved(savedAuto))
+        advance()
+        idle()
+
+        assertTrue("UT-SCV-047 no events: ${trace()}", events.isEmpty())
+    }
+
+    // ---- 3-12. binding ImageAnalysis ----
+
+    /** A [CamRig]-like rig whose view takes an injected detector factory, with ImageAnalysis.Builder().build() mocked. */
+    private inner class AutoCamRig(
+        vararg analyses: ImageAnalysis,
+    ) {
+        val reactApp = mockk<ReactApplicationContext>(relaxed = true)
+        val capturer = mockk<PhotoCapturer>()
+        val logs = LogBox()
+        val context = ThemedReactContext(reactApp, ApplicationProvider.getApplicationContext<Context>())
+        val detectors = CopyOnWriteArrayList<YoloDetector>()
+        val view =
+            SnapCameraView(
+                context,
+                capturer,
+                logs.logger(TestClock()),
+                newDetector = { AutoCaptureFakes.detector().also { detectors += it } },
+            ).apply { id = TAG }
+        val startup = Startup()
+        val provider = mockk<ProcessCameraProvider>(relaxed = true)
+        val camera = mockk<Camera>()
+        val info = mockk<CameraInfo>()
+        val live = MutableLiveData<CameraState>()
+        val owner: ComponentActivity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        val bound = CopyOnWriteArrayList<List<UseCase>>()
+        val analyzersByAnalysis = HashMap<ImageAnalysis, MutableList<FrameAnalyzer>>()
+
+        init {
+            owner.setContentView(view)
+            every { camera.cameraInfo } returns info
+            every { info.cameraState } returns live
+            every { startup.future.get() } returns provider
+            every {
+                provider.bindToLifecycle(any<LifecycleOwner>(), any<CameraSelector>(), *anyVararg<UseCase>())
+            } answers {
+                bound += args.drop(2).flatMap { (it as? Array<*>)?.toList() ?: listOf(it) }.filterIsInstance<UseCase>()
+                camera
+            }
+            every { reactApp.currentActivity } returns owner
+            mockkConstructor(ImageAnalysis.Builder::class)
+            every { anyConstructed<ImageAnalysis.Builder>().build() } returnsMany analyses.toList()
+            for (analysis in analyses) {
+                val list = mutableListOf<FrameAnalyzer>()
+                analyzersByAnalysis[analysis] = list
+                every { analysis.setAnalyzer(any(), any()) } answers { list += secondArg<ImageAnalysis.Analyzer>() as FrameAnalyzer }
+            }
+        }
+
+        fun start() {
+            view.setActive(true)
+            startup.runListener()
+            idle()
+        }
+    }
+
+    @Test
+    fun `UT-SCV-048 バインド時に Preview・ImageCapture・ImageAnalysis を一緒にバインドし、条件がそろっていれば analyzer を開始する`() {
+        // A: auto-capture and labels were set before the bind
+        val analysisA = mockk<ImageAnalysis>(relaxed = true)
+        val a = AutoCamRig(analysisA)
+        a.view.setAutoCapture(true)
+        a.view.setTargetLabels(setOf("cat"))
+        verify(exactly = 0) { analysisA.setAnalyzer(any(), any()) }
+
+        a.start()
+
+        assertEquals("UT-SCV-048 A bindToLifecycle", 1, a.bound.size)
+        assertEquals("UT-SCV-048 A use cases", 3, a.bound.single().size)
+        assertTrue("UT-SCV-048 A Preview", a.bound.single().any { it is Preview })
+        assertTrue("UT-SCV-048 A ImageCapture", a.bound.single().any { it is ImageCapture })
+        assertTrue("UT-SCV-048 A ImageAnalysis", a.bound.single().any { it === analysisA })
+        verify(exactly = 1) { analysisA.setAnalyzer(any(), any()) }
+
+        // B: nothing set before the bind -> no analyzer until the props arrive; no rebind either way
+        val analysisB = mockk<ImageAnalysis>(relaxed = true)
+        val b = AutoCamRig(analysisB)
+        b.start()
+        assertEquals("UT-SCV-048 B bound", 1, b.bound.size)
+        assertTrue("UT-SCV-048 B ImageAnalysis", b.bound.single().any { it === analysisB })
+        verify(exactly = 0) { analysisB.setAnalyzer(any(), any()) }
+        val unbindsBefore = 1 // bind() calls unbindAll() once before binding
+        verify(exactly = unbindsBefore) { b.provider.unbindAll() }
+
+        b.view.setAutoCapture(true)
+        b.view.setTargetLabels(setOf("cat"))
+        verify(exactly = 1) { analysisB.setAnalyzer(any(), any()) }
+        b.view.setAutoCapture(false)
+        b.view.setAutoCapture(true)
+
+        assertEquals("UT-SCV-048 B still one bind", 1, b.bound.size)
+        verify(exactly = unbindsBefore) { b.provider.unbindAll() }
+    }
+
+    @Test
+    fun `UT-SCV-049 バインドに失敗したときは analyzer を開始しない`() {
+        val analysis = mockk<ImageAnalysis>(relaxed = true)
+        val c = AutoCamRig(analysis)
+        every {
+            c.provider.bindToLifecycle(any<LifecycleOwner>(), any<CameraSelector>(), *anyVararg<UseCase>())
+        } throws IllegalArgumentException("no camera")
+
+        c.view.setActive(true)
+        c.startup.runListener()
+        idle()
+        c.view.setAutoCapture(true)
+        c.view.setTargetLabels(setOf("cat"))
+        idle()
+
+        assertEquals("UT-SCV-049 onCameraError", 1, cameraErrorCount())
+        verify(exactly = 0) { analysis.setAnalyzer(any(), any()) }
+        assertTrue("UT-SCV-049 no status events", statusEvents().isEmpty())
+    }
+
+    @Test
+    fun `UT-SCV-050 再バインドでは、古い ImageAnalysis から外し、新しい ImageAnalysis に新しい analyzer を設定する`() {
+        val first = mockk<ImageAnalysis>(relaxed = true)
+        val second = mockk<ImageAnalysis>(relaxed = true)
+        val c = AutoCamRig(first, second)
+        c.view.setAutoCapture(true)
+        c.view.setTargetLabels(setOf("cat"))
+        c.start()
+        val analyzer1 = c.analyzersByAnalysis.getValue(first).single()
+        analyzer1.analyze(AutoCaptureFakes.imageProxy())
+        idle()
+        val detector1 = c.detectors.single()
+        events.clear()
+
+        c.view.setActive(false)
+        idle()
+        c.live.value = CameraState.create(T.CLOSED)
+        idle()
+        c.view.setActive(true)
+        c.startup.runListener()
+        idle()
+
+        verify(exactly = 1) { first.clearAnalyzer() }
+        verify(exactly = 1, timeout = 5000) { detector1.close() }
+        verify(exactly = 1) { second.setAnalyzer(any(), any()) }
+        val analyzer2 = c.analyzersByAnalysis.getValue(second).single()
+        assertNotSame("UT-SCV-050 new analyzer", analyzer1, analyzer2)
+        assertEquals("UT-SCV-050 off", 1, statusStates().count { it == "off" })
+
+        analyzer2.state(AutoCaptureState.LOADING)
+        idle()
+        assertEquals("UT-SCV-050 loading after restart", "loading", statusStates().last())
+    }
+
+    // ---- 3-13. event data and Manager ----
+
+    @Test
+    fun `UT-SCV-051 CaptureResultEvent は trigger と label を持つ`() {
+        val saved = CaptureOutcome.Saved(savedAuto)
+        val cases =
+            listOf(
+                Triple(saved, CaptureTrigger.Manual, autoResult(true, savedAuto, null, "manual", null)),
+                Triple(
+                    CaptureOutcome.Failed(ErrorCode.E_CAPTURE_FAILED),
+                    CaptureTrigger.Manual,
+                    autoResult(false, null, "E_CAPTURE_FAILED", "manual", null),
+                ),
+                Triple(saved, CaptureTrigger.Auto("cat"), autoResult(true, savedAuto, null, "auto", "cat")),
+                Triple(
+                    CaptureOutcome.Failed(ErrorCode.FOLDER_PERMISSION_LOST),
+                    CaptureTrigger.Auto("日本語 ラベル"),
+                    autoResult(false, null, "FOLDER_PERMISSION_LOST", "auto", "日本語 ラベル"),
+                ),
+            )
+        for ((index, case) in cases.withIndex()) {
+            val (outcome, trigger, expected) = case
+            val event = CaptureResultEvent(SURFACE, TAG, outcome, trigger)
+            val d = data(event)
+            assertEquals("UT-SCV-051 #$index data", expected, d)
+            assertEquals("UT-SCV-051 #$index keys", setOf("ok", "fileName", "errorCode", "trigger", "label"), d.keys)
+            assertEquals("UT-SCV-051 #$index name", "topCaptureResult", eventName(event))
+        }
+    }
+
+    @Test
+    fun `UT-SCV-052 AutoCaptureStatusEvent のデータと、イベント名`() {
+        val cases =
+            listOf(
+                "off" to null,
+                "loading" to null,
+                "watching" to null,
+                "waiting" to null,
+                "saving" to null,
+                "error" to "MODEL_INVALID",
+            )
+        for ((state, code) in cases) {
+            val event = AutoCaptureStatusEvent(SURFACE, TAG, state, code)
+            val d = data(event)
+            assertEquals("UT-SCV-052 $state data", mapOf<String, Any?>("state" to state, "errorCode" to code), d)
+            assertEquals("UT-SCV-052 $state keys", setOf("state", "errorCode"), d.keys)
+            assertEquals("UT-SCV-052 $state name", "topAutoCaptureStatus", eventName(event))
+            assertEquals("UT-SCV-052 $state surfaceId", SURFACE, intOf(event, "getSurfaceId"))
+            assertEquals("UT-SCV-052 $state viewTag", TAG, intOf(event, "getViewTag"))
+        }
+        assertEquals("UT-SCV-052 NAME", "topAutoCaptureStatus", AutoCaptureStatusEvent.NAME)
+    }
+
+    @Test
+    fun `UT-SCV-053 Manager の登録イベントに onAutoCaptureStatus が含まれる`() {
+        val registered = SnapCameraViewManager().getExportedCustomDirectEventTypeConstants()
+
+        assertEquals(
+            "UT-SCV-053",
+            mapOf(
+                "topCaptureResult" to mapOf("registrationName" to "onCaptureResult"),
+                "topCameraError" to mapOf("registrationName" to "onCameraError"),
+                "topCameraReadyChange" to mapOf("registrationName" to "onCameraReadyChange"),
+                "topAutoCaptureStatus" to mapOf("registrationName" to "onAutoCaptureStatus"),
+            ),
+            registered,
+        )
+        assertEquals("UT-SCV-053 size", 4, registered.size)
+        assertEquals("UT-SCV-053 NAME", "topAutoCaptureStatus", AutoCaptureStatusEvent.NAME)
+    }
+
+    @Test
+    fun `UT-SCV-054 Manager の autoCapture・threshold の props はビューに委譲し、既定値を持つ`() {
+        val manager = SnapCameraViewManager()
+        val view = mockk<SnapCameraView>(relaxed = true)
+
+        manager.setAutoCapture(view, true)
+        manager.setThreshold(view, 0.7f)
+
+        verify(exactly = 1) { view.setAutoCapture(true) }
+        verify(exactly = 1) { view.setThreshold(0.7f) }
+
+        val autoCapture =
+            SnapCameraViewManager::class.java
+                .getMethod("setAutoCapture", SnapCameraView::class.java, Boolean::class.javaPrimitiveType)
+                .getAnnotation(ReactProp::class.java)
+        assertEquals("UT-SCV-054 autoCapture name", "autoCapture", autoCapture.name)
+        assertFalse("UT-SCV-054 autoCapture default", autoCapture.defaultBoolean)
+
+        val threshold =
+            SnapCameraViewManager::class.java
+                .getMethod("setThreshold", SnapCameraView::class.java, Float::class.javaPrimitiveType)
+                .getAnnotation(ReactProp::class.java)
+        assertEquals("UT-SCV-054 threshold name", "threshold", threshold.name)
+        assertEquals("UT-SCV-054 threshold default", 0.5f, threshold.defaultFloat, 0f)
+
+        val labels =
+            SnapCameraViewManager::class.java
+                .getMethod("setTargetLabels", SnapCameraView::class.java, ReadableArray::class.java)
+                .getAnnotation(ReactProp::class.java)
+        assertEquals("UT-SCV-054 targetLabels name", "targetLabels", labels.name)
+    }
+
+    @Test
+    fun `UT-SCV-055 Manager の targetLabels は文字列だけを集合にしてビューに渡す`() {
+        val cases =
+            listOf<Triple<String, ReadableArray?, List<String>>>(
+                Triple("A", JavaOnlyArray.of("cat", "dog"), listOf("cat", "dog")),
+                Triple("B", JavaOnlyArray.of("cat", 1, null, true, "dog"), listOf("cat", "dog")),
+                Triple("C", JavaOnlyArray.of("cat", "cat"), listOf("cat")),
+                Triple("D", JavaOnlyArray.of(), emptyList()),
+                Triple("E", null, emptyList()),
+                Triple("F", JavaOnlyArray.of("猫", ""), listOf("猫", "")),
+            )
+        for ((name, input, expected) in cases) {
+            val manager = SnapCameraViewManager()
+            val view = mockk<SnapCameraView>(relaxed = true)
+            val passed = slot<Set<String>>()
+            every { view.setTargetLabels(capture(passed)) } returns Unit
+
+            manager.setTargetLabels(view, input)
+
+            verify(exactly = 1) { view.setTargetLabels(any()) }
+            assertEquals("UT-SCV-055 $name set", expected.toSet(), passed.captured)
+            assertEquals("UT-SCV-055 $name order", expected, passed.captured.toList())
         }
     }
 }

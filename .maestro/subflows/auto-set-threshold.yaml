@@ -1,0 +1,15 @@
+appId: com.snapsort
+---
+# 設定画面で信頼度しきい値を最小の 0.10 に下げて保存し、ホーム画面へ戻る（「エミュレータの確認条件」）。
+# 前提: 設定済み（S3 の値も保存済み）。直前に S3 の入力欄へ文字を入れてキーボードが残っていると「保存」が隠れるため、
+# 呼ぶ側は、アプリを開き直した直後（キーボードなし）に呼ぶ（ST-AUTO-012）。
+# 最初からしきい値 0.10 にする場合は auto-configure-emu.yaml（設定の保存と同時に行う）を使う。
+# 保存は既存の tap-save.yaml（scroll-to で「保存」を画面中央へ出して押す）。
+# 後始末（0.50 に戻す）は、次のフローの launchApp（clearState: true）で初期値に戻るため不要。
+- runFlow: goto-settings.yaml
+- runFlow: auto-slide-threshold.yaml
+- runFlow: tap-save.yaml
+- extendedWaitUntil:
+    visible: "設定を保存しました"
+    timeout: 10000
+- runFlow: goto-home.yaml

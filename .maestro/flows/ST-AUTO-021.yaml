@@ -1,0 +1,91 @@
+appId: com.snapsort
+name: ST-AUTO-021 一括処理の実行中も自動撮影が動き、画面が固まらない。その写真は次回の処理で送られる
+tags:
+  - system
+  - auto-capture
+  - batch
+  - aws
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-021（snapsort-test に 60 枚の複製写真）。カメラの権限は許可済み。
+# 環境変数: REGION, BUCKET, BASE_PREFIX（= 今回のベースフォルダ）, POOL_ID。端末がネットワークに接続できること。
+# しきい値 0.10・対象 cat は、一括処理を始める前にフロー内で作る（処理中は設定を変更できないため）。
+# 後始末: S3 の今回のベースフォルダの削除（scripts/s3-cleanup.sh delete）と SNAP_*.jpg の削除
+# （snap-files.sh expect 1。auto-run-case.sh が実行）。
+# 仕様の補足: 開始の直後（一覧を作る前）に撮影された場合は 61 件になることがある。その場合は手順 5 を
+# 「未処理の写真はありませんでした」（合計 61 件）で判断する（ST-CAM-011 と同じ）。
+- runFlow:
+    file: ../subflows/auto-setup-emu.yaml
+    env:
+      LABEL: cat
+
+# 手順 1: ホームで「処理を開始」。進捗が出る
+- runFlow: ../subflows/goto-home.yaml
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible:
+      id: progress-text
+      text: "写真を分類しています（([1-9]|[1-5][0-9]) / 60）"
+    timeout: 120000
+
+# 手順 2: すぐに「カメラ」タブ。プレビュー・自動撮影の部品・「撮影」ボタンが出る（画面が固まらない）
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+- assertVisible:
+    id: auto-capture-switch
+    enabled: true
+- assertVisible:
+    id: auto-capture-pick
+- assertVisible:
+    id: shutter-button
+
+# 手順 3: オンにして、処理中でも自動撮影される。出たらすぐオフにする
+- tapOn:
+    id: auto-capture-switch
+- assertVisible:
+    id: auto-capture-switch
+    checked: true
+# 一括処理で端末が忙しいため、待ちは 30 秒ではなく 90 秒まで見る
+- extendedWaitUntil:
+    visible: "自動で撮影しました（cat）: SNAP_\\d{8}_\\d{6}(_\\d+)?\\.jpg"
+    timeout: 90000
+- assertNotVisible: "撮影に失敗しました.*"
+- tapOn:
+    id: auto-capture-switch
+- assertVisible:
+    id: auto-capture-switch
+    checked: false
+
+# 手順 4: ホームへ戻る。一括処理は最後まで進む（自動撮影の 1 枚は数えない。開始直後なら 61）
+- runFlow: ../subflows/goto-home.yaml
+- extendedWaitUntil:
+    visible: "完了しました。送信 6[01] 件（うち unknown \\d+ 件）、失敗 0 件"
+    timeout: 600000
+- extendedWaitUntil:
+    visible:
+      id: start-button
+      enabled: true
+    timeout: 30000
+
+# 手順 5: もう一度。自動撮影の 1 枚だけが送られる（61 件だった場合は未処理なし）
+- runFlow:
+    when:
+      visible: "完了しました。送信 60 件（うち unknown 20 件）、失敗 0 件"
+    commands:
+      - tapOn:
+          id: start-button
+      - extendedWaitUntil:
+          visible: "完了しました。送信 1 件（うち unknown [01] 件）、失敗 0 件"
+          timeout: 180000
+- runFlow:
+    when:
+      visible: "完了しました。送信 61 件.*"
+    commands:
+      - tapOn:
+          id: start-button
+      - extendedWaitUntil:
+          visible: "未処理の写真はありませんでした"
+          timeout: 120000
+- assertNotVisible: "対象フォルダにアクセスできません.*"
+- takeScreenshot: ST-AUTO-021_END

@@ -1,0 +1,51 @@
+appId: com.snapsort
+name: ST-AUTO-015 自動撮影をオフにすると、対象が写っていても撮影しない。オンに戻すと撮影が再開する
+tags:
+  - system
+  - auto-capture
+  - aws
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-015（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。エミュレータの確認条件（しきい値 0.10・対象 cat）はフロー内で作る。
+# 写真の枚数は、フローの最後に snap-files.sh expect 2（auto-run-case.sh が実行）で確認する。
+# フローが見る途中の枚数（0 → 1 → 1 → 2）は、メッセージの有無で確認する（オフの間・オフにしたあとはメッセージが出ない）。
+- runFlow:
+    file: ../subflows/auto-setup-emu.yaml
+    env:
+      LABEL: cat
+
+# 手順 1-3: オフのまま 30 秒。何も撮られず、状態の表示は出ない
+- assertVisible:
+    id: shutter-button
+    enabled: true
+- runFlow: ../subflows/auto-observe-30s.yaml
+- assertNotVisible:
+    id: auto-capture-status
+
+# 手順 4: オンにして 1 枚目
+- tapOn:
+    id: auto-capture-switch
+- runFlow: ../subflows/auto-wait-capture.yaml
+- runFlow: ../subflows/auto-wait-toast-gone.yaml
+
+# 手順 5: オフにすると状態の表示が消え、30 秒撮られない
+- tapOn:
+    id: auto-capture-switch
+- assertVisible:
+    id: auto-capture-switch
+    checked: false
+- extendedWaitUntil:
+    notVisible:
+      id: auto-capture-status
+    timeout: 5000
+- runFlow: ../subflows/auto-observe-30s.yaml
+- assertNotVisible:
+    id: auto-capture-status
+
+# 手順 6: オンに戻すと再び撮影される（2 枚目）
+- tapOn:
+    id: auto-capture-switch
+- runFlow: ../subflows/auto-wait-capture.yaml
+- assertVisible:
+    id: camera-screen
+- takeScreenshot: ST-AUTO-015_END

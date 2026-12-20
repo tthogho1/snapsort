@@ -12,6 +12,7 @@ import com.snapsort.data.SettingsRepository
 import com.snapsort.data.settingsDataStore
 import com.snapsort.inference.ModelLoader
 import com.snapsort.inference.YoloClassifier
+import com.snapsort.inference.YoloDetector
 import com.snapsort.pipeline.FolderScanner
 import com.snapsort.pipeline.ImageLoader
 import com.snapsort.pipeline.PhotoProcessor
@@ -71,6 +72,15 @@ object ServiceLocator {
     val photoCapturer: PhotoCapturer by lazy {
         PhotoCapturer(settings, SafFolderAccess(context.contentResolver), CaptureFileNamer(clock), logger)
     }
+
+    /**
+     * Loads a separate model for the camera's auto-capture (O-05): [YoloClassifier] belongs to the
+     * batch and is not thread-safe. Fewer threads than the batch, so the preview stays smooth.
+     * Slow (reads the model): call off the main thread. The caller closes the detector.
+     */
+    fun newCameraDetector(): YoloDetector = YoloDetector(ModelLoader(context.assets, numThreads = CAMERA_MODEL_THREADS).load())
+
+    private const val CAMERA_MODEL_THREADS = 2
 
     val scheduler: BatchScheduler by lazy {
         BatchScheduler(WorkManager.getInstance(context), database.batchRunDao(), clock, logger)

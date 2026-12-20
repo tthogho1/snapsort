@@ -1,0 +1,18 @@
+appId: com.snapsort
+---
+# 「何も撮られない」ことを約 30 秒見続ける観察窓（ST-AUTO-005/009/011/012/015/017）。
+# 何かが起きるのを待つ同期ではなく、時間を置いて見る観察のため、2 秒ごとに「出てはならないメッセージ」を確認する。
+# 自動撮影のメッセージは約 3 秒表示されるので、2 秒間隔なら見逃さない。
+# 2 秒の待ちは、存在しない要素 auto-observe-window を optional で待つことで作る（常に時間切れになるのが正常）。
+# 撮影された枚数は、フローの後に runner が snap-files.sh expect N で確認する（フローは端末のファイルを見られない）。
+- repeat:
+    times: 15
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: auto-observe-window
+          timeout: 2000
+          optional: true
+      - assertNotVisible: "自動で撮影しました.*"
+      - assertNotVisible: "撮影に失敗しました.*"
+      - assertNotVisible: "対象フォルダにアクセスできません.*"

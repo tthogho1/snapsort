@@ -1,0 +1,65 @@
+appId: com.snapsort
+name: ST-AUTO-012 信頼度のしきい値に届かないときは撮影しない（しきい値 0.50 のままのエミュレータの部屋）
+tags:
+  - system
+  - auto-capture
+  - aws
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-012（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。しきい値は初期値の 0.50、対象は cat（フロー内で作る）。
+# 手順 4 でしきい値を 0.10 に下げて保存する（auto-set-threshold）。後始末の 0.50 への復帰は次のフローの clearState。
+# 「SNAP_ の JPEG が 1 枚（手順 5 の撮影）」と後始末: snap-files.sh expect 1（auto-run-case.sh が実行）。
+# 設定の保存は、キーボードを閉じる手順を持つ auto-configure-emu-050（しきい値は 0.50 のまま。
+# 既存の setup-batch は S3 入力後のキーボードが「保存」を隠すため使わない）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow: ../subflows/auto-configure-emu-050.yaml
+- assertVisible:
+    id: start-button
+    enabled: true
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+- runFlow:
+    file: ../subflows/auto-pick-label.yaml
+    env:
+      LABEL: cat
+
+# 手順 1: オン（しきい値は 0.50 のまま）
+- tapOn:
+    id: auto-capture-switch
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-status
+      text: "自動撮影: 対象が写るのを待っています"
+    timeout: 20000
+
+# 手順 2-3: 猫の置物が映っていても 30 秒撮影されない。状態は「待っています」のまま
+- runFlow: ../subflows/auto-observe-30s.yaml
+- assertVisible:
+    id: auto-capture-status
+    text: "自動撮影: 対象が写るのを待っています"
+- takeScreenshot: ST-AUTO-012_BELOW
+
+# 手順 4: 設定画面でしきい値を 0.10 に変えて保存
+# 設定の入力で出たキーボードが「保存」を隠さないよう、先にアプリを開き直す（設定・対象・オンは保存済みで残る。
+# hideKeyboard は使わない）。
+- stopApp
+- launchApp
+- runFlow: ../subflows/wait-ready.yaml
+- runFlow: ../subflows/auto-set-threshold.yaml
+
+# 手順 5: カメラタブへ戻ると、同じ猫の置物で自動撮影される（設定画面の値が反映されている）
+# メッセージの文言が期待結果のため、カメラタブを開いた直後から待ち始める（プレビュー待ちを挟まず、取り逃さない）。
+# そのあと消えない表示（MSG-025）でも撮影済みを確かめる。
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/auto-wait-capture-toast.yaml
+- assertVisible:
+    id: auto-capture-switch
+    checked: true
+- runFlow: ../subflows/auto-wait-capture.yaml
+- assertVisible:
+    id: camera-screen
+- takeScreenshot: ST-AUTO-012_END

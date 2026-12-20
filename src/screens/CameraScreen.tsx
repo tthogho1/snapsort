@@ -2,26 +2,34 @@
  * SCR-02 カメラ画面 (basic-design SCR-02, detailed-design 1-6, 7-2): back-camera preview and a
  * shutter button. Photos are saved to the target folder; the next batch classifies and sends them.
  * The camera runs only while this tab is focused and the app is in the foreground.
+ *
+ * Auto-capture (O-05): with the switch on, the native view watches the preview for the chosen
+ * labels and takes one photo each time one of them appears.
  */
 import { useIsFocused, useNavigation } from '@react-navigation/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 import { Button } from '../components/Button';
 import { CameraPermissionPrompt } from '../components/CameraPermissionPrompt';
+import { LabelPicker } from '../components/LabelPicker';
 import { SetupBanner } from '../components/SetupBanner';
 import { colors, space } from '../components/theme';
 import { Toast } from '../components/Toast';
+import { useAutoCapture } from '../hooks/useAutoCapture';
 import { useCameraPermission } from '../hooks/useCameraPermission';
 import { useForeground } from '../hooks/useForeground';
 import { useSettings } from '../hooks/useSettings';
 import { useToast } from '../hooks/useToast';
-import { MSG, savedPhotoMessage, errorMessage } from '../messages';
+import { THRESHOLD_DEFAULT } from '../constants';
+import { MSG, autoSavedPhotoMessage, savedPhotoMessage, errorMessage } from '../messages';
 import SnapCameraView, {
   Commands,
+  type AutoCaptureStatus,
   type CameraError,
   type CameraReadyChange,
   type CaptureResult,
 } from '../specs/SnapCameraViewNativeComponent';
+import type { AutoCaptureState } from '../types';
 
 type CameraRef = React.ElementRef<typeof SnapCameraView>;
 
@@ -31,6 +39,24 @@ type CameraRef = React.ElementRef<typeof SnapCameraView>;
  */
 export const SAVING_TIMEOUT_MS = 15000;
 
+/** Status line under the auto-capture switch, by AutoCaptureStatus.state. */
+function autoStatusText(state: AutoCaptureState, errorCode: string | null): string | null {
+  switch (state) {
+    case 'loading':
+      return MSG.MSG_026;
+    case 'watching':
+      return MSG.MSG_024;
+    case 'waiting':
+      return MSG.MSG_025;
+    case 'saving':
+      return MSG.MSG_029;
+    case 'error':
+      return errorMessage(errorCode);
+    default:
+      return null;
+  }
+}
+
 export function CameraScreen() {
   const navigation = useNavigation<{ navigate: (screen: 'Settings') => void }>();
   const focused = useIsFocused();
@@ -38,6 +64,12 @@ export function CameraScreen() {
   const { permission, request, openSettings } = useCameraPermission();
   const { settings, loadError } = useSettings();
   const { toast, notify, hide } = useToast();
+  const auto = useAutoCapture();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [autoStatus, setAutoStatus] = useState<{ state: AutoCaptureState; errorCode: string | null }>({
+    state: 'off',
+    errorCode: null,
+  });
   const camera = useRef<CameraRef>(null);
   const [saving, setSaving] = useState(false);
   const [cameraFailed, setCameraFailed] = useState(false);
@@ -49,6 +81,12 @@ export function CameraScreen() {
   const active = permission === 'granted' && focused && foreground;
   const loading = settings === null && loadError === null;
   const folderSet = !!settings?.targetFolderUri;
+  const hasLabels = auto.value.labels.length > 0;
+  // Saved photos need a folder; without labels there is nothing to watch for.
+  const autoOn = auto.value.enabled && hasLabels && folderSet && !loading;
+  const autoText = autoOn ? autoStatusText(autoStatus.state, autoStatus.errorCode) : null;
+  // An auto capture is saving: a press now could only fail (one capture at a time).
+  const autoSaving = autoOn && autoStatus.state === 'saving';
 
   // Each start of the camera (tab shown again, app back in front) gets a fresh chance; a new
   // failure is reported again through onCameraError.
@@ -59,6 +97,13 @@ export function CameraScreen() {
       setCameraReady(false);
     }
   }, [active]);
+
+  // The native view sends 'off' when it stops watching, but not when it is dropped (tab left).
+  useEffect(() => {
+    if (!active || !autoOn) {
+      setAutoStatus({ state: 'off', errorCode: null });
+    }
+  }, [active, autoOn]);
 
   useEffect(() => {
     if (!saving) {
@@ -78,15 +123,42 @@ export function CameraScreen() {
 
   const onCaptureResult = useCallback(
     (e: { nativeEvent: CaptureResult }) => {
-      setSaving(false);
       const r = e.nativeEvent;
+      const isAuto = r.trigger === 'auto';
+      if (!isAuto) {
+        // Only the shutter's own answer ends its saving state.
+        setSaving(false);
+      }
       if (r.ok && r.fileName) {
-        notify(savedPhotoMessage(r.fileName));
+        notify(isAuto ? autoSavedPhotoMessage(r.label ?? '', r.fileName) : savedPhotoMessage(r.fileName));
       } else {
         notify(errorMessage(r.errorCode), 'error');
       }
     },
     [notify],
+  );
+
+  const onAutoCaptureStatus = useCallback((e: { nativeEvent: AutoCaptureStatus }) => {
+    setAutoStatus({ state: e.nativeEvent.state as AutoCaptureState, errorCode: e.nativeEvent.errorCode });
+  }, []);
+
+  const onToggleAuto = useCallback(
+    async (on: boolean) => {
+      if (!(await auto.setEnabled(on))) {
+        notify(MSG.MSG_028, 'error');
+      }
+    },
+    [auto, notify],
+  );
+
+  const onPickLabels = useCallback(
+    async (labels: string[]) => {
+      setPickerOpen(false);
+      if (!(await auto.setLabels(labels))) {
+        notify(MSG.MSG_028, 'error');
+      }
+    },
+    [auto, notify],
   );
 
   const onCameraError = useCallback(
@@ -140,6 +212,10 @@ export function CameraScreen() {
           onCaptureResult={onCaptureResult}
           onCameraError={onCameraError}
           onCameraReadyChange={onCameraReadyChange}
+          autoCapture={autoOn}
+          targetLabels={auto.value.labels}
+          threshold={settings?.confidenceThreshold ?? THRESHOLD_DEFAULT}
+          onAutoCaptureStatus={onAutoCaptureStatus}
           testID="camera-preview"
         />
         <Toast message={toast} onHide={hide} />
@@ -153,16 +229,54 @@ export function CameraScreen() {
             testID="camera-folder-banner"
           />
         ) : null}
+        <View style={styles.autoRow}>
+          <Text style={styles.autoTitle}>自動撮影</Text>
+          <Switch
+            value={autoOn}
+            onValueChange={onToggleAuto}
+            disabled={loading || !folderSet || !hasLabels || auto.modelLabels === null}
+            testID="auto-capture-switch"
+          />
+          <View style={styles.autoSpacer} />
+          <Button
+            title="対象を選ぶ"
+            variant="secondary"
+            onPress={() => setPickerOpen(true)}
+            disabled={auto.modelLabels === null}
+            testID="auto-capture-pick"
+          />
+        </View>
+        <Text style={styles.autoLabels} numberOfLines={2} testID="auto-capture-labels">
+          {auto.loadError
+            ? errorMessage((auto.loadError as { code?: string }).code)
+            : hasLabels
+              ? `対象: ${auto.value.labels.join(', ')}`
+              : MSG.MSG_027}
+        </Text>
+        {autoText ? (
+          <Text
+            style={[styles.autoStatus, autoStatus.state === 'error' && styles.autoStatusError]}
+            testID="auto-capture-status">
+            {autoText}
+          </Text>
+        ) : null}
         {cameraFailed ? (
           <Button title="カメラを再起動" variant="secondary" onPress={restartCamera} testID="camera-restart" />
         ) : null}
         <Button
           title={saving ? '保存しています…' : '撮影'}
-          disabled={!active || !cameraReady || loading || !folderSet || saving || cameraFailed}
+          disabled={!active || !cameraReady || loading || !folderSet || saving || autoSaving || cameraFailed}
           onPress={onShutter}
           testID="shutter-button"
         />
       </View>
+      <LabelPicker
+        visible={pickerOpen}
+        labels={auto.modelLabels ?? []}
+        selected={auto.value.labels}
+        onDone={onPickLabels}
+        onCancel={() => setPickerOpen(false)}
+      />
     </View>
   );
 }
@@ -173,4 +287,10 @@ const styles = StyleSheet.create({
   previewArea: { flex: 1 },
   preview: { flex: 1, backgroundColor: '#000' },
   controls: { padding: space.m, gap: space.s },
+  autoRow: { flexDirection: 'row', alignItems: 'center', gap: space.s },
+  autoTitle: { fontSize: 16, color: colors.text },
+  autoSpacer: { flex: 1 },
+  autoLabels: { color: colors.muted },
+  autoStatus: { color: colors.success },
+  autoStatusError: { color: colors.error },
 });

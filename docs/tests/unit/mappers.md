@@ -356,3 +356,191 @@
 - `2027-01-01T01:00:00+09:00`
 - `2026-12-05T10:15:30+09:00`（ミリ秒が 0 なら小数部は付かない）
 - `1970-01-01T00:00:00Z`
+
+## 自動撮影の設定（O-05。2026-12-20 追加）
+
+- 対象機能: 自動撮影（changes/20261220-auto-capture）
+- 対象: `bridge/Mappers.kt` の `autoCapture`（`AutoCaptureSettings` → JS のマップ）、`autoCaptureInput`（JS のマップ → `AutoCaptureSettings`）
+- インプット: 詳細設計書 6-1（`AutoCaptureSettings = { enabled: boolean; labels: string[] }`）、2-4（Mappers: ネイティブの型と JS の型の相互変換）、4-2（`auto_capture_labels` は順序を持たない Set）。実装コメント: 欠けた・壊れた項目は「オフ・ラベルなし」として読み、モデルにないラベルは呼び出し側（`SnapSortModule`）が捨てる
+
+### 追加分の方針
+
+- 既存分と同じ（`Arguments.createMap()` を記録用のフェイクに差し替える。実行手段: junit）。さらに `Arguments.fromList(list)` を、要素を保持するフェイクの `WritableArray`（`ArrayList`）に差し替える。入力の `ReadableMap` / `ReadableArray` は `hasKey` / `isNull` / `getBoolean` / `getArray` / `size` / `getType` / `getString` を持つフェイク（`JavaOnlyMap` / `JavaOnlyArray` が使えればそれでよい）。
+- キー名は Codegen 仕様（`src/specs/NativeSnapSort.ts`）と一致していなければならない。
+- 対象外: モデルにないラベルを捨てる処理（snap-sort-module.md）、永続化（settings-repository.md）。
+
+### 追加分のテストデータ方針
+
+- 標準 `AutoCaptureSettings`: `enabled = true`、`labels = linkedSetOf("dog","cat")`。
+
+## UT-MAP-015 autoCapture は enabled と labels を JS の型どおりに写す
+
+- **ID**: UT-MAP-015
+- **観点**: 出力の正確性
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+キー名と型、ラベルの並び（入力の `Set` の順）を確認する。
+
+### 前提条件
+
+- 標準 `AutoCaptureSettings`
+
+### 入力
+
+- `Mappers.autoCapture(settings)`
+
+### 期待結果
+
+- `enabled` が Boolean（`true`）、`labels` が文字列の配列 `["dog","cat"]`（`Set` の反復順）
+- キーは `enabled` と `labels` の 2 つだけ
+
+## UT-MAP-016 autoCapture は空のラベルを空の配列にし、オフを false にする
+
+- **ID**: UT-MAP-016
+- **観点**: 境界値
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+既定値（オフ・ラベルなし）の写しを確認する。
+
+### 前提条件
+
+- `AutoCaptureSettings()`
+
+### 入力
+
+- `Mappers.autoCapture(settings)`
+
+### 期待結果
+
+- `enabled = false`、`labels = []`（null にならない）
+
+## UT-MAP-017 autoCapture は日本語・空白・記号を含むラベルをそのまま渡す
+
+- **ID**: UT-MAP-017
+- **観点**: 文字コード・特殊文字
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+独自モデルのラベルが加工されないことを確認する。
+
+### 前提条件
+
+- `labels = linkedSetOf("猫", "traffic light", "a,b", "🐱")`
+
+### 入力
+
+- `Mappers.autoCapture(settings)`
+
+### 期待結果
+
+- 配列がその 4 件と同じ順・同じ文字列
+
+## UT-MAP-018 autoCaptureInput は JS の入力を AutoCaptureSettings に変換する
+
+- **ID**: UT-MAP-018
+- **観点**: 正常値
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`enabled` と `labels` が読み取られ、ラベルの順序が保たれる（`LinkedHashSet`）ことを確認する。
+
+### 前提条件
+
+- 入力: `enabled = true`、`labels = ["dog","cat"]`
+
+### 入力
+
+- `Mappers.autoCaptureInput(map)`
+
+### 期待結果
+
+- `AutoCaptureSettings(true, {"dog","cat"})`。`labels` を列挙すると `dog`, `cat` の順
+
+## UT-MAP-019 autoCaptureInput はキーがない・null の項目を「オフ・ラベルなし」にする
+
+- **ID**: UT-MAP-019
+- **観点**: NULL/None処理
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+欠けた入力で例外にならず、既定値になることを確認する。
+
+### 前提条件
+
+- なし
+
+### 入力
+
+- A: 空のマップ
+- B: `enabled = null`、`labels = null`
+- C: `enabled = true` のみ（`labels` なし）
+- D: `labels = ["dog"]` のみ（`enabled` なし）
+
+### 期待結果
+
+- A: `AutoCaptureSettings(false, {})`
+- B: `AutoCaptureSettings(false, {})`
+- C: `AutoCaptureSettings(true, {})`
+- D: `AutoCaptureSettings(false, {"dog"})`
+
+## UT-MAP-020 autoCaptureInput は文字列でない要素を無視し、重複を 1 つにする
+
+- **ID**: UT-MAP-020
+- **観点**: 異常値
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+`labels` に文字列以外（数値・真偽値・null・マップ）が混ざる、重複がある場合の扱いを確認する。空文字は `Mappers` では除かない（モデルにないラベルとして `SnapSortModule` が捨てる）。
+
+### 前提条件
+
+- なし
+
+### 入力
+
+- A: `["dog", 1, null, true, "cat"]`
+- B: `["dog","dog","cat","dog"]`
+- C: `["", "dog"]`
+
+### 期待結果
+
+- A: `{"dog","cat"}`（この順）
+- B: `{"dog","cat"}`（最初に現れた順）
+- C: `{"", "dog"}`
+
+## UT-MAP-021 autoCapture と autoCaptureInput は往復しても内容が変わらない
+
+- **ID**: UT-MAP-021
+- **観点**: 出力の正確性
+- **実行手段**: junit
+- **理由**: -
+
+### 概要
+
+保存して読み出した内容が JS と食い違わないことを、変換の往復で確認する（JS → Kotlin → JS）。
+
+### 前提条件
+
+- 入力: `enabled = true`、`labels = ["dog","cat","猫"]`
+
+### 入力
+
+- `Mappers.autoCapture(Mappers.autoCaptureInput(map))`
+
+### 期待結果
+
+- `enabled = true`、`labels = ["dog","cat","猫"]`（順序・内容とも同じ）

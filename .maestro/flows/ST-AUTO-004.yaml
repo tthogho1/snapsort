@@ -1,0 +1,96 @@
+appId: com.snapsort
+name: ST-AUTO-004 対象を選ぶ画面で「キャンセル」すると、選び直した内容は反映されない
+tags:
+  - system
+  - auto-capture
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-004（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 前提の「対象に cat だけを選んである」は、フローの冒頭で ST-AUTO-002 の方法（auto-pick-label）で作る。
+# 後始末: snap-files.sh expect 0（auto-run-case.sh が実行）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+- runFlow:
+    file: ../subflows/auto-pick-label.yaml
+    env:
+      LABEL: cat
+- assertVisible:
+    id: auto-capture-labels
+    text: "対象: cat"
+
+# 手順 1: 開いた時点で cat にチェック（1 件選択）
+- runFlow: ../subflows/auto-open-picker.yaml
+- scrollUntilVisible:
+    element:
+      id: label-option-cat
+    direction: DOWN
+    timeout: 20000
+    centerElement: true
+- assertVisible:
+    id: label-option-cat
+    checked: true
+- assertVisible:
+    id: label-count
+    text: "1 件選択"
+
+# 手順 2: cat を外し、dog を選ぶ
+# （仕様書の tv は一覧の 63 番目で、エミュレータではスクロールが届かないため、一覧の上の方の dog にしている。
+#   「別のラベルに選び直してキャンセルしても反映されない」の意図は同じ）
+- tapOn:
+    id: label-option-cat
+- assertVisible:
+    id: label-option-cat
+    checked: false
+- runFlow:
+    file: ../subflows/auto-toggle-label.yaml
+    env:
+      LABEL: dog
+- assertVisible:
+    id: label-option-dog
+    checked: true
+
+# 手順 3-4: キャンセル。対象は cat のまま、dog は含まれない
+- tapOn:
+    id: label-cancel
+- extendedWaitUntil:
+    notVisible:
+      id: label-filter
+    timeout: 10000
+- assertVisible:
+    id: auto-capture-labels
+    text: "対象: cat"
+- assertNotVisible: ".*dog.*"
+
+# 手順 5: 開き直すと cat だけにチェック（キャンセルした選択は残らない）
+- runFlow: ../subflows/auto-open-picker.yaml
+- assertVisible:
+    id: label-count
+    text: "1 件選択"
+- scrollUntilVisible:
+    element:
+      id: label-option-dog
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
+- assertVisible:
+    id: label-option-dog
+    checked: false
+- scrollUntilVisible:
+    element:
+      id: label-option-cat
+    direction: UP
+    timeout: 20000
+    centerElement: true
+- assertVisible:
+    id: label-option-cat
+    checked: true
+- takeScreenshot: ST-AUTO-004_END
+- tapOn:
+    id: label-cancel
+- extendedWaitUntil:
+    notVisible:
+      id: label-filter
+    timeout: 10000

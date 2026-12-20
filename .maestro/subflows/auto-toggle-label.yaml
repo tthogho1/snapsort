@@ -1,0 +1,18 @@
+appId: com.snapsort
+---
+# 開いている「自動撮影する対象」の画面で、ラベル LABEL の行を 1 回押す（選択／解除が切り替わる）。
+# 入力: LABEL（例 cat）。絞り込み欄は使わない（キーボードが「決定」を隠し、back がキャンセルになるのを避ける）。
+# 一覧は仮想化されているため、先頭（person）へ戻してから、目的の行が見えるまで下へスクロールする。
+- scrollUntilVisible:
+    element:
+      id: label-option-person
+    direction: UP
+    timeout: 60000
+- scrollUntilVisible:
+    element:
+      id: label-option-${LABEL}
+    direction: DOWN
+    timeout: 60000
+    centerElement: true
+- tapOn:
+    id: label-option-${LABEL}

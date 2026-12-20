@@ -1,0 +1,49 @@
+appId: com.snapsort
+name: ST-AUTO-014 自動撮影がオンのままでも、「撮影」ボタンで手動撮影ができる
+tags:
+  - system
+  - auto-capture
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-014（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 対象は cat、しきい値は初期値 0.50（この部屋では自動撮影は動かないが、オンの状態）。
+# 手順 5（SNAP_ の JPEG が 2 枚）と後始末: snap-files.sh expect 2（auto-run-case.sh が実行）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+- runFlow:
+    file: ../subflows/auto-pick-label.yaml
+    env:
+      LABEL: cat
+
+# 手順 1-2: オンにして、状態が「待っています」になり、「撮影」ボタンが押せる
+- tapOn:
+    id: auto-capture-switch
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-status
+      text: "自動撮影: 対象が写るのを待っています"
+    timeout: 20000
+- extendedWaitUntil:
+    visible:
+      id: shutter-button
+      enabled: true
+    timeout: 15000
+
+# 手順 3-4: 手動で 2 回撮影。手動撮影の文言が出る（「自動で撮影しました…」ではない）
+- runFlow: ../subflows/shoot.yaml
+- assertNotVisible: "自動で撮影しました.*"
+- runFlow: ../subflows/shoot.yaml
+- assertNotVisible: "自動で撮影しました.*"
+
+# 自動撮影はオンのまま
+- assertVisible:
+    id: auto-capture-switch
+    checked: true
+- assertVisible:
+    id: auto-capture-status
+- assertVisible:
+    id: camera-screen
+- takeScreenshot: ST-AUTO-014_END

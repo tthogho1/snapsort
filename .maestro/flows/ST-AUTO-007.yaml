@@ -1,0 +1,63 @@
+appId: com.snapsort
+name: ST-AUTO-007 自動撮影をオンにすると状態が「準備しています…」から「対象が写るのを待っています」に変わり、オフにすると状態の表示が消える
+tags:
+  - system
+  - auto-capture
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-007（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# しきい値は初期値 0.50（この部屋では撮影されない。状態の表示だけを確認する）。
+# 後始末: snap-files.sh expect 0（auto-run-case.sh が実行）。
+- launchApp:
+    clearState: true
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/wait-camera-preview.yaml
+- runFlow:
+    file: ../subflows/auto-pick-label.yaml
+    env:
+      LABEL: cat
+
+# 手順 1: オフの間は状態の表示が出ない
+- assertVisible:
+    id: auto-capture-switch
+    checked: false
+- assertNotVisible:
+    id: auto-capture-status
+
+# 手順 2: オンにするとすぐ「準備しています…」（速い場合はすぐ次の表示でもよい）
+- tapOn:
+    id: auto-capture-switch
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-status
+      text: "自動撮影: (準備しています…|対象が写るのを待っています)"
+    timeout: 5000
+
+# 手順 3: 数秒以内に「待っています」。映像は止まらず、「撮影」ボタンは押せる
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-status
+      text: "自動撮影: 対象が写るのを待っています"
+    timeout: 15000
+- assertVisible:
+    id: camera-preview
+- assertVisible:
+    id: shutter-button
+    enabled: true
+- assertNotVisible: "自動で撮影しました.*"
+- takeScreenshot: ST-AUTO-007_WATCHING
+
+# 手順 4: オフにすると状態の表示が消える
+- tapOn:
+    id: auto-capture-switch
+- assertVisible:
+    id: auto-capture-switch
+    checked: false
+- extendedWaitUntil:
+    notVisible:
+      id: auto-capture-status
+    timeout: 5000
+- assertVisible:
+    id: camera-screen
+- takeScreenshot: ST-AUTO-007_END

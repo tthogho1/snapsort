@@ -1,0 +1,38 @@
+appId: com.snapsort
+name: ST-AUTO-011 選んでいない物体（対象外のラベル）しか写っていないときは、撮影しない
+tags:
+  - system
+  - auto-capture
+  - aws
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-011（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。しきい値は 0.10（猫やテレビが検出される状態）。
+# 「SNAP_ の JPEG がない」と後始末: snap-files.sh expect 0（auto-run-case.sh が実行）。
+# 手順 1: 対象は「airplane」だけ（部屋にない物体）。
+# 仕様書の dog は、しきい値 0.10 では猫の置物が dog とも検出されて撮れてしまうため使わない。
+# person・bus・car・truck・train も壁やテーブルのポスターに写っているため避ける。
+- runFlow:
+    file: ../subflows/auto-setup-emu.yaml
+    env:
+      LABEL: airplane
+- assertVisible:
+    id: auto-capture-labels
+    text: "対象: airplane"
+
+# 手順 2: オンにすると「対象が写るのを待っています」
+- tapOn:
+    id: auto-capture-switch
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-status
+      text: "自動撮影: 対象が写るのを待っています"
+    timeout: 20000
+
+# 手順 3: 猫やテレビが映っていても 30 秒間撮影しない。状態は「待っています」のまま。映像は動き続ける
+- runFlow: ../subflows/auto-observe-30s.yaml
+- assertVisible:
+    id: auto-capture-status
+    text: "自動撮影: 対象が写るのを待っています"
+- assertVisible:
+    id: camera-preview
+- takeScreenshot: ST-AUTO-011_END

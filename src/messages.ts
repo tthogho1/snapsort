@@ -14,6 +14,12 @@ export const MSG = {
   MSG_012: '分類モデルを読み込めませんでした。アプリを再インストールしてください',
   MSG_021: '撮影に失敗しました。もう一度お試しください',
   MSG_022: 'カメラを使用できません。設定でカメラの権限を許可してください',
+  MSG_024: '自動撮影: 対象が写るのを待っています',
+  MSG_025: '自動撮影: 撮影しました。対象が画面から外れると、次の撮影を待ちます',
+  MSG_026: '自動撮影: 準備しています…',
+  MSG_027: '自動撮影する対象を選んでください',
+  MSG_028: '自動撮影の設定を保存できませんでした',
+  MSG_029: '自動撮影: 保存しています…',
   MSG_030: '設定を保存しました',
   MSG_031: '処理中は設定を変更できません',
   MSG_032: '接続できました',
@@ -45,6 +51,10 @@ export const cancelledMessage = (uploaded: number, failed: number) =>
 /** MSG-020: a camera photo was saved to the target folder (classified and sent by the next batch). */
 export const savedPhotoMessage = (fileName: string) =>
   `保存しました（次回の処理で分類・送信します）: ${fileName}`;
+
+/** MSG-023: an auto-capture photo was saved (O-05). */
+export const autoSavedPhotoMessage = (label: string, fileName: string) =>
+  `自動で撮影しました（${label}）: ${fileName}`;
 
 /** Validation code (V_*) → MSG-040..047. */
 const FIELD_ERRORS: Record<string, string> = {

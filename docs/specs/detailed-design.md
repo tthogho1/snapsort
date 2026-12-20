@@ -1,7 +1,7 @@
 # snapsort 詳細設計書
 
 - 作成日: 2026-12-05
-- 版: 0.1（ドラフト）
+- 版: 0.2（2026-12-20: O-05 自動撮影を追加。1-8 ほか）
 - 入力資料: `docs/specs/requirements-definition.md`、`docs/specs/basic-design.md`（いずれも承認済み）
 - 本書の構成: 1. 処理シーケンス／2. クラス設計（モジュール・ファイル構成を含む）／3. 実装方針（エラー処理・ログ・禁止事項）／4. ストレージ物理設計／5. 各種一覧（パラメータ・コード・メッセージ）／6. 外部インターフェース設計（ネイティブモジュール IF・AWS・SAF・CameraX・モデル）／7. 画面コンポーネント設計／8. テスト方針の概要
 
@@ -318,6 +318,55 @@ sequenceDiagram
   - ベースフォルダの `..` は、`/` で区切った区間が `..` のときだけ不可とする（`a..b` は可、`a/../b` は不可）。
 - 接続テストは保存済みの設定で行う。画面は、未保存の変更がある間は接続テストを押せなくする。
 
+### 1-8. 自動撮影（O-05。SCR-02 → `SnapCameraView` → `FrameAnalyzer`）
+
+```mermaid
+sequenceDiagram
+  participant UI as CameraScreen.tsx
+  participant V as SnapCameraView（メイン）
+  participant A as FrameAnalyzer（解析スレッド）
+  participant D as YoloDetector
+  participant T as AutoCaptureTrigger
+  participant P as PhotoCapturer
+
+  UI->>V: autoCapture=true, targetLabels, threshold
+  Note over V: active かつ autoCapture かつ labels が空でなく、ImageAnalysis がバインド済みのときだけ開始
+  V->>A: ImageAnalysis.setAnalyzer(analysisExecutor, analyzer)
+  A->>D: 最初のフレームで ServiceLocator.newCameraDetector()（モデル読み込み）
+  A-->>V: post: LOADING → WATCHING（失敗なら ERROR(MODEL_INVALID)。以後のフレームは処理しない）
+  V-->>UI: onAutoCaptureStatus
+  loop フレームごと（保存中は捨てる。前回から 200 ms 未満も捨てる）
+    A->>D: detect(正立させた Bitmap)
+    A->>A: TargetMatcher.match(detections, labels, targets, threshold)
+    A->>T: onFrame(hit, busy, now)
+    alt 2 フレーム連続で対象あり
+      T-->>A: 発火（WAITING_FOR_ABSENCE へ）
+      A-->>V: post: onFire(hit)
+      alt 撮影を始められた
+        V->>P: capture（1-6 と同じ手順）
+        V-->>UI: onAutoCaptureStatus(saving)
+        P-->>V: 結果
+        V-->>UI: onCaptureResult(trigger=auto, label) と onAutoCaptureStatus(waiting)
+      else ほかの撮影の保存中・カメラ停止直後
+        V->>A: rearm()（次のフレームで WATCHING に戻る。結果イベントは送らない）
+      end
+    else 撮影後、対象が 2 秒以上かつ 3 フレーム以上写らない
+      T-->>A: WATCHING に戻る
+    end
+  end
+  UI->>V: autoCapture=false / active=false / 破棄
+  V->>V: clearAnalyzer()、analyzer=null
+  V->>A: analysisExecutor に close() を積む（解析中のフレームの後に、同じスレッドでモデルを閉じる）
+  V-->>UI: onAutoCaptureStatus(off)（破棄時は送らない）
+```
+
+- **モデルは一括処理と別に持つ**: `YoloClassifier` はスレッドセーフでなく一括処理専用のため、カメラ用に `YoloDetector` を別に作る（CPU 2 スレッド）。自動撮影がオンでカメラが動いている間だけ読み込み、止めたら閉じる。
+- **ImageAnalysis は常にバインドする**: 自動撮影のオン／オフで再バインドすると、プレビューが一瞬途切れ、準備完了（`onCameraReadyChange`）もやり直しになる。そのため Preview・ImageCapture と一緒に常にバインドし、オン／オフでは analyzer の設定・解除だけを行う。analyzer がない間、CameraX はフレームを変換・配信しない。
+- **スレッドの受け渡し**: 解析スレッドからの通知（状態・発火）は `post` でメインスレッドに移し、`analyzer === 通知元` のときだけ使う（止めた analyzer の遅れた通知を無視する）。`busy`（撮影の保存中）は `@Volatile`、`targets`（対象ラベルとしきい値）は `AtomicReference` で丸ごと差し替える。解析側は差し替えを検出したら `AutoCaptureTrigger.reset()` する。
+- **発火しても撮影できなかった場合**: 解析スレッドが発火を決めてから、メインスレッドで撮影を始めるまでの間に手動撮影が始まると、撮影できない。この場合、自動撮影は結果イベントを送らずに捨て、`FrameAnalyzer.rearm()` で監視に戻す（対象が写ったままなら、保存の完了後にもう一度撮る）。
+- **保存に失敗した場合**: トリガーは「対象が外れるのを待つ」のままにする。すぐに撮り直すと、同じ失敗（フォルダの権限喪失など）を数フレームごとに繰り返すため。
+- **手動の撮影との関係**: 同時に保存できるのは 1 枚だけ。自動撮影の保存中は `saving` を送り、画面は撮影ボタンを押せなくする。
+
 ---
 
 ## 2. クラス設計
@@ -331,9 +380,10 @@ snapsort/
 │   ├── navigation/RootTabs.tsx            # 下部タブ（ホーム / カメラ / 設定）
 │   ├── screens/HomeScreen.tsx / CameraScreen.tsx / SettingsScreen.tsx
 │   ├── hooks/useSettings.ts / useBatch.ts / useToast.ts / useCameraPermission.ts / useForeground.ts
+│   │         / useAutoCapture.ts
 │   ├── components/SetupBanner.tsx / ProgressPanel.tsx / LastRunSummary.tsx
 │   │             / FieldInput.tsx / ThresholdSlider.tsx / Toast.tsx / Button.tsx
-│   │             / CameraPermissionPrompt.tsx / theme.ts
+│   │             / CameraPermissionPrompt.tsx / LabelPicker.tsx / theme.ts
 │   ├── specs/NativeSnapSort.ts            # TurboModule の Codegen 仕様（正本）
 │   ├── specs/SnapCameraViewNativeComponent.ts  # Fabric の Codegen 仕様（正本）
 │   ├── native/snapSort.ts                 # TurboModule の薄いラッパー（イベント購読を含む）
@@ -353,13 +403,14 @@ snapsort/
 │       │       ├── MainApplication.kt / MainActivity.kt
 │       │       ├── bridge/      SnapSortPackage, SnapSortModule, SnapCameraViewManager, SnapCameraView,
 │       │       │                CameraEvents（CaptureResultEvent, CameraErrorEvent）, Mappers
-│       │       ├── camera/      PhotoCapturer（CaptureOutcome）, CaptureFileNamer
+│       │       ├── camera/      PhotoCapturer（CaptureOutcome）, CaptureFileNamer,
+│       │       │                AutoCaptureTrigger, FrameAnalyzer（AutoCaptureTargets, AutoCaptureState）
 │       │       ├── batch/       BatchScheduler, BatchWorker, BatchRunner（FolderGateway, RunHost）,
 │       │       │                BatchNotifications, BatchStatus, BatchStatusMapper
 │       │       ├── pipeline/    PhotoProcessor（PhotoSource, RunContext）, FolderScanner, SafFolderAccess,
 │       │       │                SafPhotoSource, ImageLoader, ScannedFile, Outcome
-│       │       ├── inference/   PhotoClassifier, ModelConfig, ModelLoader, YoloClassifier, Letterbox,
-│       │       │                YoloOutputParser, LabelDecider
+│       │       ├── inference/   PhotoClassifier, ModelConfig, ModelLoader, YoloDetector, YoloClassifier, Letterbox,
+│       │       │                YoloOutputParser, LabelDecider, TargetMatcher（TargetHit）
 │       │       ├── upload/      S3Uploader, CognitoCredentialsProvider（CognitoApi, CredentialSource）,
 │       │       │                SdkClients（SdkCognitoApi, S3ClientFactory, ObjectPutter, SdkObjectPutter）,
 │       │       │                S3KeyBuilder, ObjectMetadata, RetryPolicy, UploadErrorMapper, NetworkChecker
@@ -385,7 +436,7 @@ snapsort/
 | JS 境界 | `bridge` | 型変換・Promise 化・エラーコード化・スレッドの切り替えだけを行う。業務ロジックは書かない |
 | 実行制御 | `batch` | WorkManager との接続、進捗、通知を扱う |
 | 処理パイプライン | `pipeline` | 写真 1 枚分の処理手順をまとめる。Android API（ContentResolver、Bitmap）を使ってよい |
-| 推論 | `inference` | `YoloClassifier`・`ModelLoader`・`Letterbox` は Android 依存。`YoloOutputParser`・`LabelDecider`・`ModelConfig` は **Android 非依存の純粋な Kotlin** にする |
+| 推論 | `inference` | `YoloDetector`・`YoloClassifier`・`ModelLoader`・`Letterbox` は Android 依存。`YoloOutputParser`・`LabelDecider`・`TargetMatcher`・`ModelConfig` は **Android 非依存の純粋な Kotlin** にする |
 | 送信 | `upload` | AWS SDK の呼び出しを閉じ込める。`S3KeyBuilder`・`RetryPolicy`・`UploadErrorMapper` は純粋な Kotlin にする |
 | データ | `data` | Room と DataStore。ほかのレイヤーは DAO と Repository 経由でだけアクセスする |
 | 共通 | `common` | エラーコード、ログ、時計、ID 生成、依存の組み立て（`ServiceLocator`） |
@@ -413,10 +464,34 @@ classDiagram
   class SnapCameraView {
     <<Fabric View>>
     +setActive(active: Boolean)
+    +setAutoCapture(value: Boolean)
+    +setTargetLabels(value: Set~String~)
+    +setThreshold(value: Float)
     +takePhoto()
     +release()
     -bind()
     -unbind()
+    -updateAnalyzer()
+    -capture(trigger) Boolean
+  }
+  class FrameAnalyzer {
+    <<ImageAnalysis.Analyzer>>
+    +analyze(image)
+    +rearm()
+    +close()
+  }
+  class AutoCaptureTrigger {
+    +state: WATCHING|WAITING_FOR_ABSENCE
+    +onFrame(hit, busy, nowMillis) TargetHit?
+    +reset()
+  }
+  class TargetMatcher {
+    +match(dets, labels, targets, threshold) TargetHit?
+  }
+  class YoloDetector {
+    +labels: List~String~
+    +detect(bitmap) List~RawDetection~
+    +close()
   }
   class PhotoCapturer {
     +capture(writeJpeg) CaptureOutcome
@@ -476,9 +551,7 @@ classDiagram
     +load(assetDir) LoadedModel
   }
   class YoloClassifier {
-    -interpreter: Interpreter
-    -inputBuffer: ByteBuffer
-    -outputBuffer: FloatArray
+    -detector: YoloDetector
     +classify(bitmap, threshold) Classification
     +close()
   }
@@ -531,6 +604,10 @@ classDiagram
   SnapSortModule --> CognitoCredentialsProvider : testConnection
   SnapSortModule --> BatchRunDao
   SnapCameraView --> PhotoCapturer
+  SnapCameraView --> FrameAnalyzer
+  FrameAnalyzer --> YoloDetector
+  FrameAnalyzer --> TargetMatcher
+  FrameAnalyzer --> AutoCaptureTrigger
   PhotoCapturer --> SettingsRepository
   PhotoCapturer --> SafFolderAccess
   PhotoCapturer --> CaptureFileNamer
@@ -550,9 +627,10 @@ classDiagram
   PhotoProcessor --> S3KeyBuilder
   PhotoProcessor --> S3Uploader
   PhotoProcessor --> PhotoRecordDao
-  YoloClassifier --> Letterbox
-  YoloClassifier --> YoloOutputParser
+  YoloClassifier --> YoloDetector
   YoloClassifier --> LabelDecider
+  YoloDetector --> Letterbox
+  YoloDetector --> YoloOutputParser
   S3Uploader --> CognitoCredentialsProvider
   S3Uploader --> RetryPolicy
   S3Uploader --> UploadErrorMapper
@@ -596,6 +674,14 @@ classDiagram
     +foreground: boolean
   }
   class CameraPermissionPrompt
+  class useAutoCapture {
+    +value: AutoCaptureSettings
+    +modelLabels: string[]|null
+    +loadError: unknown
+    +setEnabled(on) Promise~boolean~
+    +setLabels(labels) Promise~boolean~
+  }
+  class LabelPicker
   class snapSort {
     <<native wrapper>>
     +onBatchProgress(cb) Unsubscribe
@@ -612,6 +698,9 @@ classDiagram
   CameraScreen --> CameraPermissionPrompt
   CameraScreen --> useSettings
   CameraScreen --> useToast
+  CameraScreen --> useAutoCapture
+  CameraScreen --> LabelPicker
+  useAutoCapture --> snapSort
   useCameraPermission --> useForeground
   SettingsScreen --> useSettings
   useBatch --> snapSort
@@ -624,7 +713,9 @@ classDiagram
 | --- | --- | --- | --- |
 | SnapSortModule | bridge/ | TurboModule の実装。`Dispatchers.IO` で処理し、Promise で返す。`BatchRunDao.observeLatest()` を購読して進捗イベントを出す（1-1） | BatchScheduler, SettingsRepository, SettingsValidator, CognitoCredentialsProvider, BatchRunDao, Mappers |
 | Mappers | bridge/ | ネイティブの型と JS の型（6-1）の相互変換。日時は端末のオフセット付き ISO 8601、しきい値は小数 2 桁に丸める | — |
-| SnapCameraView / Manager | bridge/ | CameraX の Preview と ImageCapture を Activity のライフサイクルへバインド・解放し、`takePhoto` ごとに結果イベントを 1 回送る | PhotoCapturer |
+| SnapCameraView / Manager | bridge/ | CameraX の Preview・ImageCapture・ImageAnalysis を Activity のライフサイクルへバインド・解放し、`takePhoto` ごとに結果イベントを 1 回送る。自動撮影（O-05）の analyzer を props に合わせて開始・停止し、発火で撮影する | PhotoCapturer, FrameAnalyzer |
+| FrameAnalyzer | camera/ | 自動撮影の解析（1-8）。フレームを正立した Bitmap にして推論し、対象の有無をトリガーに渡す。モデルを解析スレッドで読み込み・閉じる。間引き（200 ms）と保存中のスキップ | YoloDetector, TargetMatcher, AutoCaptureTrigger |
+| AutoCaptureTrigger | camera/ | いつ撮るかを決める（2 フレーム連続で発火、2 秒かつ 3 フレーム不在で再び監視）。純粋な Kotlin | — |
 | CameraEvents | bridge/ | `onCaptureResult`（CaptureResultEvent）・`onCameraError`（CameraErrorEvent）・`onCameraReadyChange`（CameraReadyChangeEvent） | — |
 | PhotoCapturer | camera/ | 撮影 1 枚を対象フォルダに保存する（フォルダ確認 → ファイル作成 → 書き込み → 失敗時は削除）。CameraX には依存せず、JPEG を書き込む関数を受け取る | SettingsRepository, SafFolderAccess, CaptureFileNamer |
 | CaptureFileNamer | camera/ | `SNAP_yyyyMMdd_HHmmss`（端末のタイムゾーン）を作る | Clock |
@@ -641,10 +732,12 @@ classDiagram
 | ModelConfig | inference/ | `model.json` のデータクラスと JSON の解析（純粋な Kotlin） | kotlinx.serialization |
 | ModelLoader | inference/ | assets からモデル・ラベル・設定を読み、テンソル形状を検証する。Interpreter の生成は差し替え可能な関数（`interpreterFactory`、既定は本物の Interpreter）を通す（JVM の単体テストでは LiteRT のネイティブを読めないため）。生成に失敗したらファイル名付きで `MODEL_INVALID` | Interpreter, ModelConfig |
 | PhotoClassifier | inference/ | 分類器のインターフェース（`modelName`・`classify`・`close`）。テストで差し替えるため | — |
-| YoloClassifier | inference/ | `PhotoClassifier` の実装。前処理→推論→出力解析→ラベル決定。バッファを再利用する | Letterbox, YoloOutputParser, LabelDecider |
+| YoloDetector | inference/ | 前処理→推論→出力解析で、画像 1 枚の全検出を返す。バッファを再利用する。スレッドセーフでない | Letterbox, YoloOutputParser |
+| YoloClassifier | inference/ | `PhotoClassifier` の実装。`YoloDetector` の検出から `LabelDecider` でラベルを 1 つ決める | YoloDetector, LabelDecider |
 | Letterbox | inference/ | 640×640 のレターボックス（埋める値は 114/255）。NCHW / NHWC で float32 に書き込む | Bitmap |
 | YoloOutputParser | inference/ | 出力テンソルを `RawDetection(classId, score)` の列に変換する（純粋な Kotlin） | — |
 | LabelDecider | inference/ | しきい値以上で最大スコアの 1 件を選び、なければ `unknown` にする（純粋な Kotlin） | — |
+| TargetMatcher | inference/ | 自動撮影の対象ラベルのうち、しきい値以上で写っている最大スコアの 1 件を返す（純粋な Kotlin） | — |
 | S3Uploader | upload/ | 再試行付きの PutObject（1-4） | ObjectPutter, CredentialSource, RetryPolicy, UploadErrorMapper, NetworkChecker |
 | SdkCognitoApi / SdkObjectPutter | upload/ | AWS SDK の呼び出しを閉じ込めた `CognitoApi`・`ObjectPutter` の実装。Cognito は署名なし、タイムアウトは接続 10 秒・全体 60 秒 | AWS SDK for Kotlin |
 | ObjectMetadata | upload/ | ユーザー定義メタデータ（basic-design FILE-03）の組み立て（純粋な Kotlin） | — |
@@ -666,6 +759,8 @@ classDiagram
 
 #### YoloClassifier.classify(bitmap: Bitmap, threshold: Float): Classification
 
+手順 1〜3 は `YoloDetector.detect(bitmap)` が行い、4 を `YoloClassifier` が行う（自動撮影と共有するため、2026-12-20 に分けた）。
+
 1. `Letterbox.apply(bitmap, cfg.inputSize, cfg.inputLayout, inputBuffer)` を呼ぶ。RGB を 0〜1 の float32 に変換し、余白は 114/255 で埋める。
 2. `interpreter.run(inputBuffer, outputBuffer)` を実行する。
 3. `YoloOutputParser.parse(outputBuffer, cfg.outputFormat, cfg.maxDetections)` で `List<RawDetection>` に変換する。
@@ -681,6 +776,28 @@ classDiagram
 - `score` が 0 以下の行（埋め草）は捨てる。
 - `classId` は `Math.round` で整数にする。範囲外（`0 ≤ classId < labels.size` を満たさない）の行は捨て、WARN ログを出す。
 - 別の形式（例: `raw_cxcywh_cls`。INT8 で NMS なしの出力）は、ここに分岐を追加する。MVP では未実装とし、`ModelLoader` で `MODEL_INVALID` にする。
+
+#### TargetMatcher.match（O-05）
+
+```text
+if targets.isEmpty() -> null
+hits = dets.filter { score >= threshold && classId in labels.indices && labels[classId] in targets }
+best = hits.maxBy { score }  // 同じスコアなら classId が小さい方
+-> TargetHit(labels[best.classId], best.score) / なければ null
+```
+
+- `LabelDecider` と違い、対象外の物体の方がスコアが高くても、対象が写っていれば拾う。
+
+#### AutoCaptureTrigger.onFrame(hit, busy, nowMillis)（O-05）
+
+| 状態 | フレームの内容 | 動作 |
+| --- | --- | --- |
+| WATCHING | 対象なし、または `busy` | 連続数を 0 に戻す |
+| WATCHING | 対象あり | 連続数を数え、`FRAMES_TO_FIRE`（2）に達したら発火し、WAITING_FOR_ABSENCE へ |
+| WAITING_FOR_ABSENCE | 対象あり | 最後に見た時刻を更新し、不在の連続数を 0 に戻す |
+| WAITING_FOR_ABSENCE | 対象なし | 不在を数え、`FRAMES_TO_REARM`（3）以上かつ最後に見てから `REARM_MILLIS`（2 秒）以上で WATCHING へ |
+
+- 時間でも判定するのは、検出が数フレーム途切れること（エミュレータで約 0.5 秒）があり、フレームの速さが端末で変わるため。`reset()` は WATCHING に戻して数を消す（対象の変更、`rearm()`）。
 
 #### LabelDecider.decide
 
@@ -723,6 +840,7 @@ key      = "$prefix/$label'/${time}_${uid}_$name'"
 | TurboModule の関数 | `SnapSortModule` が持つ `CoroutineScope(SupervisorJob() + Dispatchers.IO)` で実行し、Promise で返す。`invalidate()` で取り消す |
 | 一括処理 | `BatchWorker`（CoroutineWorker）。推論は `Dispatchers.Default`、I/O は `Dispatchers.IO` |
 | カメラ撮影 | CameraX の `ImageCapture` に専用の Executor（1 スレッド。使わないと 5 秒で自然に終わるため、明示的には止めない。解放後に届く CameraX の結果も受けられる）を渡す。ファイルの作成・書き込み先を開く・閉じる処理は `Dispatchers.IO`。結果イベントはメインスレッドから送る |
+| 自動撮影の解析（O-05） | `SnapCameraView` が持つ専用の Executor（1 スレッド。撮影と同じく、使わないと 5 秒で自然に終わる）。モデルの読み込み・推論・解放はこのスレッドだけで行う。メインスレッドへの通知は `post`（1-8） |
 | JS へのイベント送信 | `ReactContext` の `RCTDeviceEventEmitter`（モジュール）/ `EventDispatcher`（ビュー） |
 
 ### 3-2. エラー処理の方針
@@ -855,6 +973,8 @@ CREATE INDEX idx_photo_record_run ON photo_record(last_run_id);
 | `identity_pool_id` | String | なし | |
 | `confidence_threshold` | Float | 0.50 | 0.10〜0.95 |
 | `cognito_identity_id` | String | なし | ID プール ID を変えたらクリアする |
+| `auto_capture_enabled` | Boolean | false | 自動撮影のオン／オフ（O-05） |
+| `auto_capture_labels` | String Set | 空 | 自動撮影の対象ラベル（O-05）。順序は持たないため、読み出し時にモデルの順に並べ、モデルにないラベルを除く（`SnapSortModule`） |
 
 ### 4-3. 同梱ファイル・メモリ
 
@@ -862,7 +982,9 @@ CREATE INDEX idx_photo_record_run ON photo_record(last_run_id);
 | --- | --- | --- |
 | モデル一式 | `assets/models/`（`.tflite` は非圧縮。Git LFS で管理） | `ModelLoader` がメモリマップで読み込む。更新はアプリの更新で行う |
 | Interpreter・入出力バッファ | `YoloClassifier`（一括処理 1 回ごとに生成） | `doWork` の終了時に `close()` する。バッファは写真ごとには確保しない |
+| Interpreter・入出力バッファ（自動撮影） | `YoloDetector`（`FrameAnalyzer` が持つ。自動撮影を始めるたびに生成） | 自動撮影の停止・カメラの停止・ビューの破棄で、解析スレッドで `close()` する |
 | Bitmap | `PhotoProcessor` のローカル変数 | 推論後すぐに `recycle()` する |
+| Bitmap（自動撮影） | `FrameAnalyzer.analyze` のローカル変数（`toBitmap()` と回転後の 2 枚、各 約 1.2 MB） | 推論後すぐに `recycle()` する。間引き（最大 5 フレーム/秒）で確保の量を抑える |
 | 一時認証情報 | `CognitoCredentialsProvider` のメモリ上だけ | プロセスの終了で消える |
 
 ### 4-4. AndroidManifest（抜粋）
@@ -908,6 +1030,11 @@ CREATE INDEX idx_photo_record_run ON photo_record(last_run_id);
 | BATCH_RUN_KEEP | 50 | BatchRunDao |
 | CAMERA_FILE_PREFIX | `SNAP_` + `yyyyMMdd_HHmmss`（拡張子 `jpg`、MIME `image/jpeg`） | CaptureFileNamer |
 | MAX_NAME_ATTEMPTS | 100（同名を避けて `_1`, `_2`… を試す上限） | SafFolderAccess |
+| FRAMES_TO_FIRE | 2（自動撮影: 対象がこのフレーム数続けて写ったら撮る） | AutoCaptureTrigger |
+| FRAMES_TO_REARM / REARM_MILLIS | 3 フレーム / 2000 ms（自動撮影: 撮影後、対象がこの両方を満たして写らなくなったら次を撮れる） | AutoCaptureTrigger |
+| MIN_INTERVAL_MS | 200（自動撮影: 解析するフレームの最小間隔。最大 5 フレーム/秒） | FrameAnalyzer |
+| ANALYSIS_SIZE | 640×480 に近い解像度（解析用フレーム。RGBA_8888） | SnapCameraView |
+| CAMERA_MODEL_THREADS | 2（自動撮影用モデルの CPU スレッド数。プレビューと一括処理に CPU を残す） | ServiceLocator |
 | SAVING_TIMEOUT_MS | 15000（撮影の結果が来ない場合に、撮影ボタンの「保存しています…」を解除するまでの時間） | CameraScreen |
 | HTTP_TIMEOUT | 接続 10 秒 / 読み書き 60 秒 | S3ClientFactory |
 
@@ -984,6 +1111,13 @@ CREATE INDEX idx_photo_record_run ON photo_record(last_run_id);
 | MSG-020 | 情報 | 保存しました（次回の処理で分類・送信します）: {fileName} | 撮影の成功（`savedPhotoMessage(fileName)`） |
 | MSG-021 | エラー | 撮影に失敗しました。もう一度お試しください | `E_CAPTURE_FAILED` |
 | MSG-022 | エラー | カメラを使用できません。設定でカメラの権限を許可してください | 権限の拒否、`E_CAMERA_UNAVAILABLE` |
+| MSG-023 | 情報 | 自動で撮影しました（{label}）: {fileName} | 自動撮影の成功（`autoSavedPhotoMessage(label, fileName)`） |
+| MSG-024 | 情報 | 自動撮影: 対象が写るのを待っています | 自動撮影の状態 `watching` |
+| MSG-025 | 情報 | 自動撮影: 撮影しました。対象が画面から外れると、次の撮影を待ちます | 自動撮影の状態 `waiting` |
+| MSG-026 | 情報 | 自動撮影: 準備しています… | 自動撮影の状態 `loading` |
+| MSG-027 | 案内 | 自動撮影する対象を選んでください | 対象ラベルが 0 件のとき |
+| MSG-028 | エラー | 自動撮影の設定を保存できませんでした | `saveAutoCaptureSettings` の失敗 |
+| MSG-029 | 情報 | 自動撮影: 保存しています… | 自動撮影の状態 `saving` |
 | MSG-030 | 情報 | 設定を保存しました | 保存の成功 |
 | MSG-031 | エラー | 処理中は設定を変更できません | `E_BATCH_RUNNING` |
 | MSG-032 | 情報 | 接続できました | testConnection 成功 |
@@ -1028,6 +1162,7 @@ export type SaveResult = { ok: boolean; errors: FieldError[] };
 export type FolderInfo = { uri: string; name: string };
 export type ConnectionResult = { ok: boolean; errorCode: string | null };
 export type ModelInfo = { name: string; version: string; numClasses: number; inputSize: number };
+export type AutoCaptureSettings = { enabled: boolean; labels: string[] };  // O-05
 export type BatchStatus = {
   runId: string; state: string;   // RunState
   total: number; processed: number; uploaded: number; failed: number; unknown: number;
@@ -1040,6 +1175,9 @@ export interface Spec extends TurboModule {
   pickTargetFolder(): Promise<FolderInfo | null>;
   testConnection(): Promise<ConnectionResult>;
   getModelInfo(): Promise<ModelInfo>;
+  getModelLabels(): Promise<string[]>;                                     // O-05。クラス ID の順
+  getAutoCaptureSettings(): Promise<AutoCaptureSettings>;                  // O-05。モデルにないラベルは除く
+  saveAutoCaptureSettings(input: AutoCaptureSettings): Promise<AutoCaptureSettings>; // O-05。保存した値を返す
   startBatch(): Promise<string>;
   cancelBatch(): Promise<void>;
   getBatchStatus(): Promise<BatchStatus | null>;
@@ -1055,14 +1193,23 @@ export default TurboModuleRegistry.getEnforcing<Spec>('SnapSort');
 import type { CodegenTypes, HostComponent, ViewProps } from 'react-native';
 import { codegenNativeCommands, codegenNativeComponent } from 'react-native';
 
-export type CaptureResult = Readonly<{ ok: boolean; fileName: string | null; errorCode: string | null }>;
+// trigger は 'manual' | 'auto'。label は自動撮影のきっかけになったラベル（O-05）
+export type CaptureResult = Readonly<{
+  ok: boolean; fileName: string | null; errorCode: string | null; trigger: string; label: string | null;
+}>;
 export type CameraError = Readonly<{ code: string; message: string }>;
 export type CameraReadyChange = Readonly<{ ready: boolean }>;
+// state は 'off' | 'loading' | 'watching' | 'saving' | 'waiting' | 'error'（O-05）
+export type AutoCaptureStatus = Readonly<{ state: string; errorCode: string | null }>;
 export interface NativeProps extends ViewProps {
   active: boolean;
+  autoCapture?: CodegenTypes.WithDefault<boolean, false>;                  // O-05
+  targetLabels?: ReadonlyArray<string>;                                    // O-05
+  threshold?: CodegenTypes.WithDefault<CodegenTypes.Float, 0.5>;           // O-05。設定のしきい値
   onCaptureResult?: CodegenTypes.DirectEventHandler<CaptureResult>;
   onCameraError?: CodegenTypes.DirectEventHandler<CameraError>;
   onCameraReadyChange?: CodegenTypes.DirectEventHandler<CameraReadyChange>;
+  onAutoCaptureStatus?: CodegenTypes.DirectEventHandler<AutoCaptureStatus>; // O-05
 }
 type ComponentType = HostComponent<NativeProps>;
 interface NativeCommands { takePhoto: (viewRef: React.ElementRef<ComponentType>) => void; }
@@ -1071,6 +1218,7 @@ export default codegenNativeComponent<NativeProps>('SnapCameraView') as Componen
 ```
 
 - `takePhoto` 1 回に対して `onCaptureResult` を必ず 1 回だけ返す（1-6）。`onCameraError` は、カメラを起動できなかったときに送る。`onCameraReadyChange` は、カメラの状態が `OPEN` になったとき（`ready=true`）と、`OPEN` でなくなったとき・解放したとき（`ready=false`）に、変化があった場合だけ送る。`CameraError.message` は調査用で、画面には `code` から引いた文言だけを出す。
+- 自動撮影（O-05）の `onCaptureResult` は、撮影を始められた場合だけ 1 回送る（`trigger='auto'`）。撮影を始められなかった自動撮影は送らない（1-8）。`onAutoCaptureStatus` は状態が変わったときだけ送り、ビューの破棄時は送らない。
 
 - **`processed` の定義**: `uploaded + failed` とする。
 - **`unknown`**: `uploaded` の内数。
@@ -1118,7 +1266,8 @@ export default codegenNativeComponent<NativeProps>('SnapCameraView') as Componen
 
 | 項目 | 内容 |
 | --- | --- |
-| ユースケース | `Preview`（`PreviewView`。`COMPATIBLE` モード＝TextureView で、React のレイアウトの中に収める。`FILL_CENTER`）+ `ImageCapture`（`CAPTURE_MODE_MINIMIZE_LATENCY`）。背面カメラだけ（前面カメラ・フラッシュ・ズームは扱わない） |
+| ユースケース | `Preview`（`PreviewView`。`COMPATIBLE` モード＝TextureView で、React のレイアウトの中に収める。`FILL_CENTER`）+ `ImageCapture`（`CAPTURE_MODE_MINIMIZE_LATENCY`）+ `ImageAnalysis`（O-05。`STRATEGY_KEEP_ONLY_LATEST`、`OUTPUT_IMAGE_FORMAT_RGBA_8888`、640×480 に近い解像度。常にバインドし、analyzer は自動撮影の間だけ設定する）。背面カメラだけ（前面カメラ・フラッシュ・ズームは扱わない） |
+| 解析フレーム（O-05） | `ImageProxy.toBitmap()` の後、`imageInfo.rotationDegrees` だけ回転して正立させてから推論する（縦持ちでは通常 90 度。2026-12-20 にエミュレータで 480×640 の正立画像になることと、PC の YOLO と同じ検出結果になることを確認した） |
 | ライフサイクル | `active=true` で `bindToLifecycle`、`false` または Activity の停止で `unbindAll`。バインド後は `cameraInfo.cameraState`（LiveData）を Activity のライフサイクルで監視し、`OPEN` かどうかを `onCameraReadyChange` で送る。監視開始時に LiveData が渡す直前の状態は使わず（再バインド直後は前回の `OPEN` が残っているため）、以後の変化だけで判定する。解放時に監視を外す。`ProcessCameraProvider.getInstance` の完了通知は、最新の `bind` のものだけを使う（`bind`・`unbind` のたびに世代を進め、古い通知は無視する。タブを離れてすぐ戻ったときに二重にバインドしないため） |
 | 保存 | `ImageCapture.OutputFileOptions.Builder(outputStream)`。EXIF の回転・撮影日時は CameraX が書き込む |
 | エラー処理 | バインドの失敗: `onCameraError(E_CAMERA_UNAVAILABLE)`。画面は「カメラを再起動」ボタンを出し、押されたらビューを作り直す（タブに戻ったときも再起動する）<br>撮影の失敗: `onCaptureResult(ok=false, E_CAPTURE_FAILED)` |
@@ -1149,7 +1298,8 @@ basic-design 2-2 のとおり（下部タブ: `Home` / `Camera` / `Settings`。�
 | 画面 | コンポーネント構成 | 状態・ロジック |
 | --- | --- | --- |
 | HomeScreen | `SetupBanner`（MSG-001、設定画面へ移るボタン）／`Text` 対象フォルダ名／`Button` 開始／`ProgressPanel`（ProgressBar、件数、中断ボタン）／`LastRunSummary`（MSG-004〜007・010〜012） | `useSettings().isComplete`、`useBatch()`、`useToast()`。開始ボタンは `!isComplete \|\| isRunning` のとき押せない。開始前に `PermissionsAndroid.request(POST_NOTIFICATIONS)` を呼ぶ（API 33 以上。結果に関係なく続ける）。中断ボタンは押したら、その実行の間は押せなくする。開始・中断の失敗はトーストで出す |
-| CameraScreen | `SnapCameraView`（プレビュー領域）／`Toast`（MSG-020〜022。プレビューの上に重ね、撮影ボタンには重ねない）／`SetupBanner`（MSG-002）／「カメラを再起動」ボタン（`onCameraError` の後だけ）／撮影ボタン／`CameraPermissionPrompt`（権限がないとき） | `active = 権限あり && useIsFocused() && useForeground()`。撮影ボタンは、`active` でない・カメラが準備完了でない（`cameraReady`。`onCameraReadyChange` で更新し、`active=false`・起動失敗・再起動で `false` に戻す）・設定の読み込み中・フォルダ未設定・`saving`・カメラの起動失敗のときは押せない。`ready=true` を受けたら起動失敗の表示も解除する。`saving` は `onCaptureResult` を受けたら解除する（来なければ `SAVING_TIMEOUT_MS` で解除） |
+| CameraScreen | `SnapCameraView`（プレビュー領域）／`Toast`（MSG-020〜023。プレビューの上に重ね、撮影ボタンには重ねない）／`SetupBanner`（MSG-002）／自動撮影の行（`Switch`・「対象を選ぶ」ボタン）・対象ラベルの表示（MSG-027）・自動撮影の状態（MSG-024〜026・029、エラー）／「カメラを再起動」ボタン（`onCameraError` の後だけ）／撮影ボタン／`LabelPicker`／`CameraPermissionPrompt`（権限がないとき） | `active = 権限あり && useIsFocused() && useForeground()`。`autoOn = 保存値 enabled && 対象ラベルあり && フォルダ設定済み && 設定の読み込み完了`。`SnapCameraView` に `autoCapture=autoOn`・`targetLabels`・`threshold`（設定のしきい値、未読込なら `THRESHOLD_DEFAULT`）を渡す。自動撮影の状態は `onAutoCaptureStatus` で更新し、`active` か `autoOn` が false になったら `off` に戻す。`trigger='auto'` の `onCaptureResult` は `saving` を解除しない。撮影ボタンは、`active` でない・カメラが準備完了でない（`cameraReady`。`onCameraReadyChange` で更新し、`active=false`・起動失敗・再起動で `false` に戻す）・設定の読み込み中・フォルダ未設定・`saving`・自動撮影の保存中（状態 `saving`）・カメラの起動失敗のときは押せない。`ready=true` を受けたら起動失敗の表示も解除する。`saving` は `onCaptureResult` を受けたら解除する（来なければ `SAVING_TIMEOUT_MS` で解除） |
+| LabelPicker（O-05） | `Modal`（全画面。上下はシステムバーの領域を空ける）／絞り込みの `TextInput`／ラベルのチェックボックスの一覧（`FlatList`）／選んだ件数／「キャンセル」「決定」 | 開いたときだけ、保存済みの選択から始める（開いている間に保存値が変わっても、選択を消さない）。絞り込みは大文字小文字を区別しない部分一致。「決定」はモデルの順で返す |
 | CameraPermissionPrompt | MSG-022 ／「カメラを許可する」（`denied`）または「設定を開く」（`blocked`、`Linking.openSettings()`） | `checking` の間は何も出さない |
 | SettingsScreen | フォルダ行（名前 + 「フォルダを選択」）／`FieldInput` × 4（リージョン・バケット・ベースフォルダ・ID プール ID）／`ThresholdSlider`／接続テストボタン／保存ボタン／モデル情報 | 入力はローカルの state で持つ。保存済みの値で入力欄を埋め直すのは、未保存の変更（`dirty`）がないときだけ（タブを移っても入力は消えない）。項目を編集したら、その項目のエラーを消す。保存時は `saveSettings` の `errors` を項目の下に表示する（MSG-040〜047）。一括処理中は保存ボタンと「フォルダを選択」を押せない（`useBatch().isRunning`）。接続テストは保存済みの設定で行うため、`dirty` の間は押せない。結果は `useToast()` のトーストで出す |
 
@@ -1170,6 +1320,10 @@ basic-design 2-2 のとおり（下部タブ: `Home` / `Camera` / `Settings`。�
   - 初めて前面に出たときに確認し、なければ 1 回だけ要求する。以後、前面に戻るたびに確認だけ行う（OS の設定で許可された場合に反映するため。勝手に要求し直さない）。
   - `request()` の失敗（表示する Activity がないなど）は `denied` にする。
 - **`useForeground()`**: `AppState` が `active` の間 true。カメラ画面と `useCameraPermission` が使う。
+- **`useAutoCapture()`**（O-05）
+  - フォーカスが当たるたびに `getModelLabels()` と `getAutoCaptureSettings()` を読む。読み込みの間に保存を行っていたら、読んだ値で上書きしない。
+  - `setEnabled(on)` / `setLabels(labels)` は、表示をすぐ切り替えてから `saveAutoCaptureSettings()` を呼ぶ。保存は呼んだ順に 1 件ずつ行う（ネイティブ側はスレッドプールで動くため、並べないと順番が入れ替わりうる）。最新の呼び出しの結果だけを反映する。失敗したら直前の保存値に戻し、false を返す（画面が MSG-028 を出す）。
+  - `setLabels([])` は自動撮影もオフにする。
 
 ---
 
@@ -1191,8 +1345,12 @@ basic-design 2-2 のとおり（下部タブ: `Home` / `Camera` / `Settings`。�
 | Room の DAO / マイグレーション | 一意制約、upsert、状態遷移、古い実行記録の削除、`observeLatest` が中断後の最終状態を流すこと | android-instrumented |
 | 撮影の保存（CameraX なし） | `PhotoCapturer` の手順と失敗時の削除・取り消し時の削除、`CaptureFileNamer`、`FolderScanner` の 0 バイト除外 | junit（`SafFolderAccess` はモック） |
 | SAF / 撮影保存 | 連番の付与（実際のプロバイダが別名にしたときの扱い）、撮影失敗時に空ファイルを消すこと | android-instrumented |
+| `TargetMatcher`, `AutoCaptureTrigger`, `FrameAnalyzer.onFrame`（O-05） | 対象の選び方（しきい値の境界、対象外が高スコア、同じスコア、範囲外の classId）、発火・再監視の条件（フレーム数と時間の境界、`busy`、`reset`・`rearm`）、状態の通知の重複排除、モデル読み込み失敗 | junit |
+| `SnapCameraView` の自動撮影（O-05） | props の組み合わせによる analyzer の開始・停止、停止時のモデルの解放、止めた analyzer の遅れた通知の無視、撮影できなかった発火の `rearm`、`CaptureResultEvent` の `trigger`/`label`、`AutoCaptureStatusEvent` | junit（Robolectric） |
+| 自動撮影の画面（O-05） | スイッチの有効・無効、対象ラベルの表示、状態ごとの文言、自動撮影の結果のトースト、保存の失敗、`LabelPicker` の絞り込み・決定・キャンセル、`useAutoCapture` の保存の順序 | jest |
 | カメラ画面 | 権限の状態ごとの表示、フォルダ未設定の案内、撮影ボタンの有効・無効、結果の表示、再起動ボタン | jest（`SnapCameraView` は `jest.setup.js` のモック。`Commands.takePhoto` を記録し、`onCaptureResult` / `onCameraError` / `onCameraReadyChange` をテストから送る） |
 | 実カメラ | プレビューの表示、撮影から保存まで | Maestro（エミュレータの仮想カメラ）／手動（実機の画質・回転） |
+| 自動撮影の実カメラ（O-05） | 対象が写ったら 1 枚だけ撮ること、外れて戻ると次を撮ること、オフ・タブ移動・バックグラウンドで止まること | Maestro（エミュレータの virtualscene カメラ。CG の部屋では検出の信頼度が低いため、しきい値を下げて確認する）／手動（実機で、しきい値 0.50 のまま実物を写す） |
 | RN 画面・フック | 設定不足時の案内、ボタンの有効・無効、進捗の表示、エラーコードから文言への変換、入力エラーの表示 | jest（React Native Testing Library 14 + test-renderer。TurboModule は `src/test/mockSnapSort.ts` でモックし、進捗イベントは `DeviceEventEmitter` で送る） |
 | AWS 構成（Terraform） | 入力チェック（リージョン・バケット名・ベースフォルダ）、ゲストの権限が `s3:PutObject` を `{bucket}/{base_prefix}/*` に限ること、公開ブロック、任意の費用アラートと削除ルール | `terraform test`（AWS プロバイダをモック。AWS に接続しない） |
 | 一連の操作 | 設定→撮影→一括処理→完了表示、再起動後の再送、中断 | Maestro（検証用バケット・ID プールを使う） |
@@ -1213,3 +1371,5 @@ basic-design 2-2 のとおり（下部タブ: `Home` / `Camera` / `Settings`。�
 | U-02 | YOLO26n を書き出した実物のテンソル形状・レイアウト | **解決済み（2026-12-05）**: 入力 `[1,3,640,640]` NCHW、出力 `[1,300,6]`（`nms=False` で書き出した場合）。6-6 に反映した | — |
 | U-03 | AWS SDK for Kotlin を Android（minSdk 26）で使うときの依存設定と APK サイズ | **解決済み（2026-12-06）**: SDK 1.9.53（`s3`・`cognitoidentity`）をそのまま使う。エミュレータ（API 35）で、実際の ID プールから一時認証情報を取得し、S3 への送信が成功することを確認した。API 26 の実機での動作は未確認 | API 26 の実機は総合テストで確認する |
 | U-04 | SAF の `SIZE` が取得できないプロバイダーでの送信方法 | **実装済み**: 6-3 のとおり、ストリームを一度読んで長さを数え、開き直してから送る | — |
+| U-05 | 自動撮影（O-05）の、実機・しきい値 0.50 での検出と、連写防止の値（2 フレーム、2 秒） | エミュレータの CG の部屋では最大 0.17 程度しか出ないため、しきい値 0.10 で動作を確認した（2026-12-20）。実物を写したときの検出、発熱・電池、値の妥当性は実機で確認する | 実機での総合テスト |
+| U-06 | ラベル選択画面で、絞り込み欄の入力後に「戻る」でキーボードを閉じた直後、最初の「決定」のタップが効かないことがある（エミュレータ） | 原因は未特定（コードの状態遷移からは見つからない）。実機で再現するかを確認する | 実機での総合テスト |

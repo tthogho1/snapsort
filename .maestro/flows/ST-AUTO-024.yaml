@@ -1,0 +1,71 @@
+appId: com.snapsort
+name: ST-AUTO-024 カメラの権限がないときは、自動撮影の部品は出ず、権限の案内だけが出る
+tags:
+  - system
+  - auto-capture
+  - permission
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-024（空の Pictures/snapsort-test）。
+# カメラの権限は「未決定」で起動する（clearState + permissions: all: unset。ST-CAM-012 と同じ）。
+# 後始末: snap-files.sh expect 0（auto-run-case.sh が実行）。
+- launchApp:
+    clearState: true
+    permissions:
+      all: unset
+- runFlow: ../subflows/setup-camera.yaml
+
+# 手順 1-2: カメラタブ → 許可の画面で「許可しない」
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/camera-permission-deny.yaml
+
+# 手順 3: 案内と「カメラを許可する」だけ。自動撮影の部品・撮影ボタン・映像はない
+- extendedWaitUntil:
+    visible: "カメラを使用できません。設定でカメラの権限を許可してください"
+    timeout: 10000
+- assertVisible:
+    id: camera-request
+    text: "カメラを許可する"
+- assertNotVisible:
+    id: auto-capture-switch
+- assertNotVisible:
+    id: auto-capture-pick
+- assertNotVisible:
+    id: auto-capture-labels
+- assertNotVisible:
+    id: shutter-button
+- assertNotVisible:
+    id: camera-preview
+- takeScreenshot: ST-AUTO-024_DENIED
+
+# ほかのタブは使える。アプリは終了しない
+- runFlow: ../subflows/goto-settings.yaml
+- assertVisible:
+    id: settings-screen
+- runFlow: ../subflows/goto-home.yaml
+- assertVisible:
+    id: start-button
+
+# 手順 4: 「カメラを許可する」から許可する
+- tapOn:
+    id: tab-camera
+- tapOn:
+    id: camera-request
+- runFlow: ../subflows/camera-permission-allow.yaml
+
+# 手順 5: 映像と自動撮影の部品・撮影ボタン。スイッチは対象未選択のためオフでグレー
+- runFlow: ../subflows/wait-camera-preview.yaml
+- assertVisible:
+    id: auto-capture-switch
+    checked: false
+    enabled: false
+- assertVisible:
+    id: auto-capture-pick
+- assertVisible:
+    id: auto-capture-labels
+    text: "自動撮影する対象を選んでください"
+- assertVisible:
+    id: shutter-button
+- assertNotVisible:
+    id: camera-permission
+- takeScreenshot: ST-AUTO-024_END

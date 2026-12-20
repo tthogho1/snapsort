@@ -1,0 +1,40 @@
+appId: com.snapsort
+name: "ST-AUTO-008 対象が写ると、ボタンを押さなくても自動で撮影され、「自動で撮影しました（cat）: SNAP_….jpg」が表示されて保存される"
+tags:
+  - system
+  - auto-capture
+  - aws
+---
+# 事前準備: scripts/auto-run-case.sh ST-AUTO-008（空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。エミュレータの確認条件はフロー内で作る（しきい値 0.10・対象 cat）。
+# 手順 5（SNAP_ の JPEG が 1 枚・0 バイトでない）と後始末: snap-files.sh expect 1（auto-run-case.sh が実行）。
+# 「撮影」ボタンは押さない。
+- runFlow:
+    file: ../subflows/auto-setup-emu.yaml
+    env:
+      LABEL: cat
+
+# 手順 1-2: 押せる状態を確認し、自動撮影をオン
+- assertVisible:
+    id: shutter-button
+    enabled: true
+- tapOn:
+    id: auto-capture-switch
+- assertVisible:
+    id: auto-capture-switch
+    checked: true
+
+# 手順 3: 何も操作せず、最長 30 秒で「自動で撮影しました（cat）: SNAP_….jpg」
+# （メッセージの文言そのものが期待結果。スイッチをオンにした直後から待ち始める）
+- runFlow: ../subflows/auto-wait-capture-toast.yaml
+- takeScreenshot: ST-AUTO-008_TOAST
+
+# 手順 4: メッセージは数秒で消える。エラーは出ない。映像は動き続ける
+- runFlow: ../subflows/auto-wait-toast-gone.yaml
+- assertNotVisible: "撮影に失敗しました.*"
+- assertVisible:
+    id: camera-preview
+- assertVisible:
+    id: auto-capture-status
+    text: "自動撮影: 撮影しました。対象が画面から外れると、次の撮影を待ちます"
+- takeScreenshot: ST-AUTO-008_END
