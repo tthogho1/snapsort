@@ -1,18 +1,20 @@
 import { StyleSheet, Text, View } from 'react-native';
+import { useI18n } from '../i18n/useI18n';
 import { runSummary } from '../messages';
 import type { BatchStatus } from '../types';
 import { colors, space } from './theme';
 
-/** Result of the last finished run (SCR-01 前回の結果): start time, outcome text. */
+/** Result of the last finished run (SCR-01 last run): start time, outcome text. */
 export function LastRunSummary({ status }: { status: BatchStatus }) {
-  const lines = runSummary(status);
+  const { t } = useI18n();
+  const lines = runSummary(t, status);
   if (lines.length === 0) {
     return null;
   }
   const failed = status.state === 'FAILED';
   return (
     <View style={[styles.box, failed && styles.failedBox]} testID="last-run">
-      <Text style={styles.heading}>前回の結果（{formatTime(status.startedAt)} 開始）</Text>
+      <Text style={styles.heading}>{t.lastRun.heading(formatTime(status.startedAt))}</Text>
       {lines.map(line => (
         <Text key={line} style={[styles.line, failed && styles.failedLine]}>
           {line}

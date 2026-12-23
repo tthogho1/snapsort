@@ -211,3 +211,42 @@
 
 - 文言が `開始しています…` → `写真を分類しています（2 / 5）`、塗りの幅が `0%` → `40%`
 - ボタンが `中断` → `中断しています…`
+
+
+## 2026-12-21 additions (O-06)
+
+- Feature: UI language (changes/20261221-ui-language)
+- Target: `ProgressPanel` text from `useI18n()` (`t.progress`, `t.common.starting`, `t.progressPanel.*`)
+- Input: detailed design 7-2 (ProgressPanel), 5-3 (MSG-003 in both languages)
+- Language of this section: English (user decision 2026-12-21).
+- Policy: same as above (Jest + RNTL, execution method jest). Existing cases render without a provider, which means Japanese, so they do not change. The English case wraps the component in `I18nContext.Provider` with the `en` table.
+
+## UT-PRG-009 English text in an English context
+
+- **ID**: UT-PRG-009
+- **観点**: 正常値
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+Progress text, the three labels and the cancel button in English, in each state; and the text switches when the language changes.
+
+### Preconditions
+
+- Wrapper with the `en` table
+
+### Input
+
+- A: `status({ state: 'RUNNING', total: 10, processed: 3, uploaded: 2, failed: 1, unknown: 1 })`, `cancelling=false`
+- B: the same with `cancelling=true`
+- C: `status({ state: 'QUEUED' })`
+- D: render A with the `ja` context, then re-render with the `en` context
+
+### Expected result
+
+- A: `progress-text` is `Classifying photos (3 / 10)`; the labels `Sent`, `Unknown`, `Failed` are shown; the button `cancel-button` shows `Stop`; counts `2`, `1`, `1`
+- B: the button shows `Stopping…` and is disabled
+- C: `progress-text` is `Starting…`
+- D: before: `写真を分類しています（3 / 10）`; after: `Classifying photos (3 / 10)` (no remount)
+- No Japanese characters appear anywhere in the output of A to C

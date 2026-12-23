@@ -1,0 +1,17 @@
+appId: com.snapsort
+---
+# shoot.yaml の言語指定版。「撮影」を 1 回押し、保存のメッセージ（SAVED_RE）が出るのを待つ（15 秒）。
+# 入力: SAVED_RE（メッセージ全体の正規表現。波括弧は使わない＝Maestro が JS 式と誤読するため）。
+#   英語: "Saved \\(classified and sent next time\\): SNAP_\\d\\d\\d\\d\\d\\d\\d\\d_\\d\\d\\d\\d\\d\\d(_\\d+)?\\.jpg"
+#   日本語: "保存しました（次回の処理で分類・送信します）: SNAP_\\d\\d\\d\\d\\d\\d\\d\\d_\\d\\d\\d\\d\\d\\d(_\\d+)?\\.jpg"
+# 1 回の言語につき 1 枚だけ撮る前提（直前のメッセージとの取り違えは、言語が違うため起きない）。
+- extendedWaitUntil:
+    visible:
+      id: shutter-button
+      enabled: true
+    timeout: 15000
+- tapOn:
+    id: shutter-button
+- extendedWaitUntil:
+    visible: ${SAVED_RE}
+    timeout: 15000

@@ -45,6 +45,15 @@ export type AutoCaptureSettings = {
   labels: string[];
 };
 
+/**
+ * UI language (O-06). `language` is the saved setting: 'auto' | 'ja' | 'en'. `deviceLanguage` is
+ * what 'auto' resolves to ('ja' | 'en'): the app's Android locale, including Android 13+ per-app languages.
+ */
+export type LanguageSettings = {
+  language: string;
+  deviceLanguage: string;
+};
+
 /** `state` is a RunState; times are ISO 8601 with the device offset. processed = uploaded + failed. */
 export type BatchStatus = {
   runId: string;
@@ -74,6 +83,8 @@ export interface Spec extends TurboModule {
   getAutoCaptureSettings(): Promise<AutoCaptureSettings>;
   /** Saves the choices, dropping labels the model does not have; resolves with what was saved. */
   saveAutoCaptureSettings(input: AutoCaptureSettings): Promise<AutoCaptureSettings>;
+  getLanguageSettings(): Promise<LanguageSettings>;
+  saveLanguage(language: string): Promise<void>;
   /** Starts the batch, or returns the active run's ID. */
   startBatch(): Promise<string>;
   cancelBatch(): Promise<void>;

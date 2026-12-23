@@ -5,10 +5,9 @@ tags:
   - auto-capture
 ---
 # 事前準備: scripts/auto-run-case.sh ST-AUTO-006（空の Pictures/snapsort-test）。カメラの権限は許可済み。
-# 対象フォルダも S3 設定も入れない（clearState のまま。ST-CAM-003 と同じ）。
+# 対象フォルダも S3 設定も入れない（runner のデータ消去のまま。ST-CAM-003 と同じ）。
 # 後始末: snap-files.sh expect 0（auto-run-case.sh が実行）。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/wait-ready.yaml
 - tapOn:
     id: tab-camera

@@ -1,0 +1,102 @@
+appId: com.snapsort
+name: ST-LANG-004 Japanese device, first launch - every tab (Home, Settings, Camera) is in Japanese
+tags:
+  - system
+  - ui-language
+  - camera
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-004（APP_LOCALE=ja-JP。写真は空）。カメラの権限は許可済み。
+- launchApp
+- runFlow: ../subflows/setup-camera.yaml
+
+# 手順 1: タブとホーム
+- assertVisible: "ホーム"
+- assertVisible: "カメラ"
+- assertVisible: "設定"
+- assertVisible: "対象フォルダ"
+- assertVisible:
+    id: start-button
+    text: "処理を開始"
+- runFlow: ../subflows/lang-assert-no-english.yaml
+
+# 手順 2: 設定（上から下へ）
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 10000
+- runFlow: ../subflows/lang-assert-no-english.yaml
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "対象フォルダ"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "フォルダを選択"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "S3 の送信先"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "分類"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "保存"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "接続テスト"
+# 表示言語の欄は保存・接続テストの下、モデル情報の上（O-06）
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "表示言語"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "モデル情報"
+- runFlow: ../subflows/lang-assert-no-english.yaml
+
+# 手順 3: カメラと対象の選択画面
+- tapOn:
+    id: tab-camera
+- runFlow:
+    file: ../subflows/lang-wait-camera-preview.yaml
+    env:
+      SHUTTER: "撮影"
+- assertVisible: "自動撮影"
+- assertVisible:
+    id: auto-capture-pick
+    text: "対象を選ぶ"
+- runFlow: ../subflows/lang-assert-no-english.yaml
+- runFlow:
+    file: ../subflows/lang-open-picker.yaml
+    env:
+      TITLE: "自動撮影する対象"
+- assertVisible: "絞り込み（例: dog）"
+- assertVisible:
+    id: label-count
+    text: "0 件選択"
+- assertVisible:
+    id: label-cancel
+    text: "キャンセル"
+- assertVisible:
+    id: label-done
+    text: "決定"
+# 物体名は英語のまま
+- assertVisible:
+    id: label-option-person
+- runFlow: ../subflows/lang-assert-no-english.yaml
+- takeScreenshot: ST-LANG-004_PICKER
+- tapOn:
+    id: label-cancel
+- extendedWaitUntil:
+    notVisible:
+      id: label-filter
+    timeout: 10000
+- takeScreenshot: ST-LANG-004_END

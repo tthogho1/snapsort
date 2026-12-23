@@ -1,0 +1,62 @@
+appId: com.snapsort
+name: ST-LANG-014 The Camera guidance for "no camera permission" follows the chosen language
+tags:
+  - system
+  - ui-language
+  - camera
+  - permission
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-014（APP_LOCALE=en-US。写真は空）。
+# カメラの権限は「未決定」で起動する（runner のデータ消去 + permissions: all: unset。ST-CAM-012 と同じ）。
+# システムの許可画面の文言は Android 側の言語で、ここでは検査しない（camera-permission-*.yaml が英日両対応で押す）。
+- launchApp:
+    permissions:
+      all: unset
+- runFlow: ../subflows/setup-camera.yaml
+
+# 手順 1-2: カメラタブ → 許可しない → 英語の案内
+- tapOn:
+    id: tab-camera
+- runFlow: ../subflows/camera-permission-deny.yaml
+- extendedWaitUntil:
+    visible: "The camera is not available. Allow camera access in Settings"
+    timeout: 10000
+- assertVisible:
+    id: camera-request
+    text: "Allow camera"
+- assertNotVisible:
+    id: auto-capture-switch
+- assertNotVisible:
+    id: shutter-button
+- takeScreenshot: ST-LANG-014_EN
+
+# 手順 3-4: 日本語にして戻る → 日本語の案内
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow:
+    file: ../subflows/lang-choose.yaml
+    env:
+      OPTION: ja
+- tapOn:
+    id: tab-camera
+- extendedWaitUntil:
+    visible: "カメラを使用できません。設定でカメラの権限を許可してください"
+    timeout: 10000
+- assertVisible:
+    id: camera-request
+    text: "カメラを許可する"
+- assertNotVisible: "The camera is not available. Allow camera access in Settings"
+- takeScreenshot: ST-LANG-014_JA
+
+# 手順 5: 「カメラを許可する」→ 許可 → 映像と日本語のコントロール
+- tapOn:
+    id: camera-request
+- runFlow: ../subflows/camera-permission-allow.yaml
+- runFlow:
+    file: ../subflows/lang-wait-camera-preview.yaml
+    env:
+      SHUTTER: "撮影"
+- assertVisible: "自動撮影"
+- assertVisible:
+    id: auto-capture-pick
+    text: "対象を選ぶ"
+- takeScreenshot: ST-LANG-014_END

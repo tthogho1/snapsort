@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useI18n } from '../i18n/useI18n';
 import { Button } from './Button';
 import { colors, space } from './theme';
 
@@ -22,6 +23,7 @@ export function LabelPicker({ visible, labels, selected, onDone, onCancel }: Pro
   const [filter, setFilter] = useState('');
   // The modal is drawn edge to edge: keep the title and buttons clear of the system bars.
   const insets = useSafeAreaInsets();
+  const { t } = useI18n();
 
   // Each opening starts from what is saved. Only on opening: a saved value arriving while the
   // picker is open (a new array) must not throw away the user's ticks.
@@ -51,14 +53,17 @@ export function LabelPicker({ visible, labels, selected, onDone, onCancel }: Pro
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onCancel} testID="label-picker">
       <View style={[styles.screen, { paddingTop: insets.top + space.l, paddingBottom: insets.bottom + space.l }]}>
-        <Text style={styles.title}>自動撮影する対象</Text>
+        <Text style={styles.title}>{t.labelPicker.title}</Text>
         <TextInput
           style={styles.filter}
           value={filter}
           onChangeText={setFilter}
-          placeholder="絞り込み（例: dog）"
+          placeholder={t.labelPicker.filter}
           autoCapitalize="none"
           autoCorrect={false}
+          // Labels are English words: always open a plain Latin keyboard, even when the
+          // app language is Japanese (Gboard would otherwise compose kana).
+          keyboardType="visible-password"
           testID="label-filter"
         />
         <FlatList
@@ -82,12 +87,12 @@ export function LabelPicker({ visible, labels, selected, onDone, onCancel }: Pro
         />
         <View style={styles.actions}>
           <Text style={styles.count} testID="label-count">
-            {chosen.size} 件選択
+            {t.labelPicker.selected(chosen.size)}
           </Text>
-          <Button title="キャンセル" variant="secondary" onPress={onCancel} testID="label-cancel" />
+          <Button title={t.labelPicker.cancel} variant="secondary" onPress={onCancel} testID="label-cancel" />
           <Button
             // Saved in the model's order, so the chips read the same way every time.
-            title="決定"
+            title={t.labelPicker.done}
             onPress={() => onDone(labels.filter(l => chosen.has(l)))}
             testID="label-done"
           />

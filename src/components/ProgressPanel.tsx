@@ -1,5 +1,5 @@
 import { StyleSheet, Text, View } from 'react-native';
-import { progressMessage } from '../messages';
+import { useI18n } from '../i18n/useI18n';
 import type { BatchStatus } from '../types';
 import { Button } from './Button';
 import { colors, space } from './theme';
@@ -12,11 +12,12 @@ type Props = {
 
 /** Progress of the running batch (SCR-01): bar, counts and the cancel button (O-02). */
 export function ProgressPanel({ status, onCancel, cancelling }: Props) {
+  const { t } = useI18n();
   const ratio = status.total > 0 ? Math.min(1, status.processed / status.total) : 0;
   return (
     <View style={styles.panel} testID="progress-panel">
       <Text style={styles.title} testID="progress-text">
-        {status.state === 'QUEUED' ? '開始しています…' : progressMessage(status.processed, status.total)}
+        {status.state === 'QUEUED' ? t.common.starting : t.progress(status.processed, status.total)}
       </Text>
       <View
         style={styles.track}
@@ -25,12 +26,12 @@ export function ProgressPanel({ status, onCancel, cancelling }: Props) {
         <View style={[styles.fill, { width: `${ratio * 100}%` }]} />
       </View>
       <View style={styles.counts}>
-        <Count label="送信" value={status.uploaded} testID="count-uploaded" />
-        <Count label="うち unknown" value={status.unknown} testID="count-unknown" />
-        <Count label="失敗" value={status.failed} testID="count-failed" />
+        <Count label={t.progressPanel.uploaded} value={status.uploaded} testID="count-uploaded" />
+        <Count label={t.progressPanel.unknown} value={status.unknown} testID="count-unknown" />
+        <Count label={t.progressPanel.failed} value={status.failed} testID="count-failed" />
       </View>
       <Button
-        title={cancelling ? '中断しています…' : '中断'}
+        title={cancelling ? t.progressPanel.cancelling : t.progressPanel.cancel}
         variant="secondary"
         disabled={cancelling}
         onPress={onCancel}

@@ -1,264 +1,270 @@
-# snapsort 要件定義書
+# snapsort Requirements Definition
 
-- 作成日: 2026-12-05
-- 版: 0.2（2026-12-20: O-05 自動撮影を追加）
-- 入力資料: `docs/ideas/idea-summary.md`
+- Created: 2026-12-05
+- Version: 0.3 (2026-12-21: added O-06 UI language; translated into English)
+- Previous: 0.2 (2026-12-20: added O-05 auto-capture)
+- Input document: `docs/ideas/idea-summary.md`
 
-## 1. プロダクト概要
+## 1. Product Overview
 
-### 1-1. 背景
+### 1-1. Background
 
-スマートフォンには日々写真がたまるが、写っている内容ごとに仕分ける作業は手作業になりがちで、手間がかかる。snapsort は、端末内の写真をアプリが自動で分類し、分類結果ごとにクラウド（Amazon S3）の共有フォルダへ振り分けて保存するための Android アプリである。
+Photos pile up on smartphones every day, but sorting them by what they show tends to be manual work and takes effort. snapsort is an Android app that automatically classifies the photos on the device and saves them, sorted by classification result, into shared folders in the cloud (Amazon S3).
 
-### 1-2. 現在の課題
+### 1-2. Current Problems
 
-- 写真を内容ごとに仕分けるには、1 枚ずつ目で確認して移動・コピーする必要があり、手間がかかる。
-- 複数人が撮った写真を、同じ分類ルールで 1 か所に集める手段がない。
-- 分類に使うカテゴリを、用途に合わせて自分で決めることが難しい。
+- Sorting photos by content means checking them one by one and moving or copying them, which takes effort.
+- There is no way to gather photos taken by several people in one place under the same classification rules.
+- It is hard to define your own classification categories to suit your purpose.
 
-### 1-3. 実現したいこと
+### 1-3. Goals
 
-- 端末内の指定フォルダにある写真や、アプリで撮影した写真を、操作をほとんどせずに分類する。
-- 分類した写真を、全員共有の S3 上のラベル別フォルダへ自動で保存する。
-- 最初は YOLO 標準モデル（COCO 80 クラス）で分類する。将来、独自に学習したモデルへ差し替えると、自分で決めたカテゴリで分類できるようにする。
+- Classify photos in a specified folder on the device, and photos taken with the app, with almost no user interaction.
+- Automatically save classified photos to per-label folders on S3 that are shared by everyone.
+- Start by classifying with the standard YOLO model (COCO, 80 classes). Later, allow classification into user-defined categories by swapping in a custom-trained model.
 
-## 2. プロダクトコンセプト
+## 2. Product Concept
 
-### 2-1. 提供価値
+### 2-1. Value Proposition
 
-「撮る・フォルダに入れる」だけで、写真が内容別に仕分けられてクラウドに集まる。
+Just "take a photo or put it in a folder", and the photos are sorted by content and collected in the cloud.
 
-### 2-2. 既存手段や競合との差分
+### 2-2. Differences from Existing Methods and Competitors
 
-- **手作業との違い**: 分類と送信を自動で行う。利用者は処理を開始するか、撮影するだけでよい。
-- **クラウドの自動分類サービスとの違い**:
-  - 分類は端末上で行い、写真をクラウドの解析サービスに渡さない。
-  - 分類結果は、利用者が管理する S3 バケットにフォルダ単位でそのまま残る。
-- **カテゴリを変えられる**: モデルとラベル一覧を差し替えれば、用途に合わせたカテゴリで分類できる。
+- **Compared with manual work**: Classification and sending are done automatically. Users only need to start processing or take photos.
+- **Compared with cloud auto-classification services**:
+  - Classification runs on the device; photos are not handed to a cloud analysis service.
+  - Classification results remain, as-is and organised by folder, in an S3 bucket the user manages.
+- **Categories can be changed**: By swapping the model and the label list, photos can be classified into categories suited to the purpose.
 
-### 2-3. 目指すユーザー体験
+### 2-3. Target User Experience
 
-- 確認や選択の操作を求めず、「開始したら終わっている」体験にする。
-- 何枚処理し、何枚送信できて、何枚失敗したかが一目でわかるようにする。
-- 端末の写真は削除も加工もしないため、安心して使える。
+- No confirmation or selection steps: an experience of "once started, it is done".
+- Show at a glance how many photos were processed, how many were sent, and how many failed.
+- Photos on the device are never deleted or modified, so the app is safe to use.
 
-## 3. ターゲットユーザー
+## 3. Target Users
 
-### 3-1. 想定ユーザー
+### 3-1. Intended Users
 
-- **利用者**: アプリをインストールした複数の人。写真を分類・送信する。ログインはなく、利用者ごとの区別もしない。
-- **設定を行う人**: S3 の接続先などをアプリの設定画面で入力する人。利用者と同じ人でもよい。専用の管理者権限はない。
+- **Users**: The several people who have installed the app. They classify and send photos. There is no login, and users are not distinguished from one another.
+- **Person who configures the app**: The person who enters the S3 destination and other settings on the app's Settings screen. May be the same person as a user. There are no dedicated administrator privileges.
 
-### 3-2. ユーザーの課題や目的
+### 3-2. User Problems and Goals
 
-- 端末にたまった写真を、内容ごとに整理したい。
-- 複数人が撮った写真を、同じ分類で 1 か所に集めたい。
+- Want to organise the photos accumulated on the device by content.
+- Want to gather photos taken by several people in one place under the same classification.
 
-### 3-3. 利用シーン
+### 3-3. Usage Scenarios
 
-- **フォルダ一括処理**
-  1. 設定画面で、分類対象のフォルダを選んでおく。
-  2. 写真がたまったら、アプリのホーム画面で処理を開始する。
-  3. 未処理の写真が順に分類され、S3 に送信される。
-  4. 終わったら、処理結果（成功・失敗の件数）を確認する。
-- **撮影して保存**
-  1. アプリのカメラ画面で撮影する。
-  2. 撮影した写真が対象フォルダに保存される（その場では分類・送信しない）。
-  3. 次回の一括処理で、ほかの写真と一緒に分類・送信される。
-- **自動撮影（O-05）**
-  1. カメラ画面で、撮りたい物体のラベル（例: dog、car）を選び、自動撮影をオンにする。
-  2. カメラを向けておくと、選んだ物体が写ったときにアプリが自動で撮影し、対象フォルダに保存する。
-  3. 同じ物体が写り続けている間は撮り直さない。いったん画面から外れて、また写ると次の 1 枚を撮る。
-  4. 保存した写真は、手動で撮った写真と同じく、次回の一括処理で分類・送信される。
+- **Folder batch processing**
+  1. On the Settings screen, choose the folder to be classified in advance.
+  2. When photos have accumulated, start processing on the app's Home screen.
+  3. Unprocessed photos are classified one after another and sent to S3.
+  4. When it finishes, check the processing result (number of successes and failures).
+- **Take and save a photo**
+  1. Take a photo on the app's Camera screen.
+  2. The photo is saved to the target folder (it is not classified or sent on the spot).
+  3. In the next batch run, it is classified and sent together with the other photos.
+- **Auto-capture (O-05)**
+  1. On the Camera screen, choose the labels of the objects to capture (e.g. dog, car) and turn auto-capture on.
+  2. While the camera is pointed at the scene, the app automatically takes a photo when a chosen object appears, and saves it to the target folder.
+  3. While the same object stays in view, no further photo is taken. Once it leaves the view and appears again, the next photo is taken.
+  4. Saved photos are classified and sent in the next batch run, just like photos taken manually.
+- **Choose the UI language (O-06)**
+  1. By default the app follows the phone's language: Japanese on a Japanese phone, English otherwise.
+  2. On the Settings screen, choose Auto, 日本語 or English. Every screen switches at once, and the choice is kept after the app restarts.
 
-## 4. 機能要件
+## 4. Functional Requirements
 
-### 4-0. 共通の前提
+### 4-0. Common Assumptions
 
-- **ラベルの決め方**:
-  - 写真 1 枚に対してラベルを 1 つ決める。
-  - 検出された物体のうち、**信頼度が最も高い物体のラベル**を採用する。
-  - 信頼度がしきい値（初期値 0.50）以上の物体が 1 つもなければ、ラベルは `unknown` にする。
-- **S3 の保存先**:
-  - 保存先は `{ベースフォルダ}/{ラベル}/{送信ファイル名}` とする。全員で共有し、利用者ごとには分けない。
-  - **送信ファイル名**: `{撮影日時 yyyyMMdd'T'HHmmss}_{一意ID}_{元ファイル名}`。複数の端末から同じ名前の写真が送られても衝突しないようにする。※形式は案のため、7 章で確認する。
-- **送る写真**: 元の写真をそのまま送る。リサイズや切り出しなどの加工はしない。
-- **端末の写真**: アプリが端末内の写真を削除・変更することはない。
+- **How the label is decided**:
+  - One label is decided per photo.
+  - Among the detected objects, the **label of the object with the highest confidence** is used.
+  - If no object has a confidence at or above the threshold (default 0.50), the label is `unknown`.
+- **S3 destination**:
+  - The destination is `{base folder}/{label}/{upload file name}`. It is shared by everyone and not separated per user.
+  - **Upload file name**: `{capture date/time yyyyMMdd'T'HHmmss}_{unique ID}_{original file name}`. This prevents collisions even when photos with the same name are sent from several devices. *The format is a proposal and is to be confirmed in Chapter 7.
+- **Photos sent**: The original photo is sent as-is. No processing such as resizing or cropping is done.
+- **Photos on the device**: The app never deletes or modifies photos on the device.
 
-### 4-1. 必須機能
+### 4-1. Required Features
 
-| ID | 機能名 | 概要 | 利用者 | 入力 | 出力 | 保存データ |
+| ID | Feature | Description | Actor | Input | Output | Stored data |
 | --- | --- | --- | --- | --- | --- | --- |
-| F-01 | 対象フォルダ設定 | 設定画面で、分類対象にする端末内のフォルダを 1 つ選ぶ。選んだフォルダには、アプリ再起動後も読み取り権限が残る | 利用者 | フォルダの選択操作 | 選んだフォルダ名の表示 | 対象フォルダの参照情報・読み取り権限（端末内） |
-| F-02 | フォルダ一括処理 | ホーム画面で処理を開始すると、対象フォルダ直下にある**未処理**の画像を 1 枚ずつ分類し（F-04）、送信する（F-05） | 利用者 | 処理開始の操作 | 進捗（処理済み件数／対象件数）と、完了時の結果（成功・失敗・unknown の件数） | 写真ごとの処理記録（F-06） |
-| F-03 | カメラ撮影 | アプリ内のカメラで撮影し、写真を対象フォルダに保存する。分類・送信はその場では行わず、次回の一括処理（F-02）の対象になる | 利用者 | 撮影操作 | 保存した写真のファイル名、保存の成否 | 撮影した写真（対象フォルダ内） |
-| F-04 | 写真分類 | 端末上の YOLO モデル（LiteRT）で推論し、4-0 のルールでラベルを 1 つ決める。ネットワークがなくても実行できる | システム | 画像ファイル | ラベル、信頼度、使用したモデル名 | なし（結果は F-06 に記録） |
-| F-05 | S3 自動送信 | 分類が終わったら、確認操作なしで、元の写真を 4-0 の保存先へ送信する。送信には Cognito ID プールのゲストアクセスで受け取った一時的な権限を使う | システム | 画像ファイル、ラベル、S3 設定 | 送信の成否 | S3 上の写真ファイル。付加情報としてラベル・信頼度・モデル名・撮影日時を付ける |
-| F-06 | 処理済み記録 | 写真ごとに、処理の状態（未送信／送信済み／失敗）、ラベル、S3 のキー、処理日時を端末内に記録する。送信済みの写真は、次回の一括処理の対象から外す | システム | 処理結果 | なし | 処理記録（端末内データベース） |
-| F-07 | 失敗分の再送 | 送信に失敗した写真（オフライン時を含む）は「失敗」として記録し、次回の一括処理で再び送信の対象にする | 利用者 | 処理開始の操作（F-02 と同じ） | 再送の結果 | 処理記録の更新 |
-| F-08 | S3 設定画面 | スマホアプリ内の設定画面で、S3 の接続先を入力・保存する。保存時に入力チェックを行う（7 章で確認する項目を含む） | 利用者 | AWS リージョン、バケット名、ベースフォルダ、Cognito ID プール ID | 保存結果、入力エラーの表示 | S3 設定（端末内） |
-| F-09 | 分類設定 | 信頼度のしきい値を設定画面で変更できる（範囲 0.10〜0.95、初期値 0.50） | 利用者 | しきい値 | 保存結果 | 分類設定（端末内） |
-| F-10 | モデルの差し替えに対応できる作り | 推論に使うモデルファイルとラベル一覧を、アプリのコード（画面や送信処理）を変えずに差し替えられる構成にする。MVP では、モデルはアプリに同梱する | 開発者 | モデルファイル（`.tflite`）、ラベル一覧 | 差し替えたモデルのラベルによる分類結果 | 同梱のモデル・ラベル一覧 |
+| F-01 | Target folder setting | On the Settings screen, choose one folder on the device to be classified. Read permission for the chosen folder persists after the app restarts | User | Folder selection | Display of the chosen folder name | Reference to the target folder and its read permission (on the device) |
+| F-02 | Folder batch processing | When processing is started on the Home screen, the **unprocessed** images directly under the target folder are classified (F-04) and sent (F-05) one at a time | User | Start-processing action | Progress (processed count / target count) and, on completion, the result (counts of successes, failures and unknown) | Per-photo processing record (F-06) |
+| F-03 | Camera capture | Take a photo with the in-app camera and save it to the target folder. It is not classified or sent on the spot; it becomes a target of the next batch run (F-02) | User | Capture action | File name of the saved photo; whether saving succeeded | Captured photo (in the target folder) |
+| F-04 | Photo classification | Run inference with the on-device YOLO model (LiteRT) and decide one label by the rules in 4-0. Works without a network connection | System | Image file | Label, confidence, name of the model used | None (the result is recorded in F-06) |
+| F-05 | Automatic S3 upload | After classification, send the original photo to the destination in 4-0 without any confirmation step. Uploads use temporary credentials obtained through guest access to a Cognito identity pool | System | Image file, label, S3 settings | Whether the upload succeeded | Photo file on S3, with label, confidence, model name and capture date/time attached as metadata |
+| F-06 | Processed record | For each photo, record on the device the processing state (not sent / sent / failed), the label, the S3 key and the processing date/time. Photos already sent are excluded from the next batch run | System | Processing result | None | Processing records (on-device database) |
+| F-07 | Resend failed photos | Photos whose upload failed (including while offline) are recorded as "failed" and become upload targets again in the next batch run | User | Start-processing action (same as F-02) | Result of the resend | Updated processing records |
+| F-08 | S3 settings screen | Enter and save the S3 destination on the Settings screen in the smartphone app. Input is validated on save (including items to be confirmed in Chapter 7) | User | AWS region, bucket name, base folder, Cognito identity pool ID | Save result; display of input errors | S3 settings (on the device) |
+| F-09 | Classification settings | The confidence threshold can be changed on the Settings screen (range 0.10–0.95, default 0.50) | User | Threshold | Save result | Classification settings (on the device) |
+| F-10 | Design that supports swapping the model | Structure the app so that the model file and label list used for inference can be swapped without changing the app code (screens or upload processing). In the MVP, the model is bundled with the app | Developer | Model file (`.tflite`), label list | Classification results using the swapped-in model's labels | Bundled model and label list |
 
-#### 対象画像の条件
+#### Conditions for Target Images
 
-- 対象にする形式は JPEG と PNG。HEIC は、端末で読み込める場合だけ対象にする。※案のため、7 章で確認する。
-- 対象は、選んだフォルダの直下だけとする。サブフォルダは対象にしない。※案のため、7 章で確認する。
+- Target formats are JPEG and PNG. HEIC is a target only if the device can decode it. *This is a proposal and is to be confirmed in Chapter 7.
+- Only files directly under the chosen folder are targets. Subfolders are not. *This is a proposal and is to be confirmed in Chapter 7.
 
-### 4-2. あると望ましい機能
+### 4-2. Desirable Features
 
-| ID | 機能名 | 概要 | 利用者 | 入力 | 出力 | 保存データ |
+| ID | Feature | Description | Actor | Input | Output | Stored data |
 | --- | --- | --- | --- | --- | --- | --- |
-| O-01 | 処理履歴の一覧 | 処理した写真ごとに、ラベル・送信状態・処理日時を一覧で表示する | 利用者 | なし | 処理履歴の一覧 | なし（F-06 を参照する） |
-| O-02 | 処理の中断 | 一括処理の途中で中断できる。処理済みの分は記録を残す | 利用者 | 中断の操作 | 中断した時点の結果 | 処理記録 |
-| O-03 | モデルの切り替え | 端末に置いた独自モデルとラベル一覧を、設定画面から選んで切り替える（アプリを作り直さずに済む） | 利用者 | モデルファイル、ラベル一覧ファイル | 切り替えの結果 | 使用するモデルの設定 |
-| O-05 | 自動撮影 | カメラ画面のプレビューを端末上の YOLO で監視し、利用者が選んだラベル（複数可）の物体が、設定画面のしきい値以上の信頼度で写ったら自動で撮影する。保存先・ファイル名は F-03 と同じで、分類・送信は次回の一括処理で行う。同じ物体が写り続けている間は撮り直さない（1 回の登場につき 1 枚）。手動の撮影も続けて使える | 利用者 | 自動撮影のオン／オフ、対象ラベルの選択（モデルのラベル一覧から） | 監視の状態（準備中／監視中／保存中／対象が外れるのを待つ）、保存した写真のファイル名と、撮影のきっかけになったラベル | 自動撮影のオン／オフと対象ラベル（端末内）。撮影した写真（対象フォルダ内） |
-| O-04 | 設定のロック | 設定画面に暗証番号を付け、S3 設定を変更できる人を制限する | 設定を行う人 | 暗証番号 | ロック・解除の状態 | 暗証番号（端末内に暗号化して保存） |
+| O-01 | Processing history list | Show a list of processed photos with their label, upload state and processing date/time | User | None | Processing history list | None (refers to F-06) |
+| O-02 | Stop processing | A batch run can be stopped partway through. Records are kept for photos already processed | User | Stop action | Result at the point of stopping | Processing records |
+| O-03 | Model switching | Choose and switch, from the Settings screen, to a custom model and label list placed on the device (no need to rebuild the app) | User | Model file, label list file | Result of the switch | Setting for the model in use |
+| O-05 | Auto-capture | Monitor the Camera screen preview with the on-device YOLO model, and automatically take a photo when an object with one of the user-chosen labels (multiple allowed) appears with a confidence at or above the Settings screen threshold. Save location and file name are the same as F-03; classification and sending happen in the next batch run. While the same object stays in view, no further photo is taken (one photo per appearance). Manual capture remains available | User | Auto-capture on/off, choice of target labels (from the model's label list) | Monitoring state (getting ready / watching / saving / waiting for the target to leave the view), file name of the saved photo and the label that triggered the capture | Auto-capture on/off and target labels (on the device). Captured photos (in the target folder) |
+| O-06 | UI language | Show the app's text (screen labels, messages and the batch progress notification) in Japanese or English. The Settings screen has a Language choice: Auto (default: follows the app's Android language, which is Japanese if it is Japanese and English otherwise), 日本語, or English. The choice applies at once to every screen and is kept after a restart. The Japanese text is the same as before O-06. If the choice cannot be saved, an error is shown and the previous language is kept | User | Language choice | The app shown in the chosen language | Language setting (on the device) |
+| O-04 | Settings lock | Protect the Settings screen with a PIN to restrict who can change the S3 settings | Person who configures the app | PIN | Locked/unlocked state | PIN (stored encrypted on the device) |
 
-### 4-3. スコープ外
+### 4-3. Out of Scope
 
-- iOS への対応
-- ログイン・利用者アカウントの管理
-- ギャラリーから写真を選ぶ機能
-- 写真の加工（物体の切り出し、背景の除去、リサイズしたものの送信）
-- 端末内の写真の削除・移動
-- アプリを閉じている間に、フォルダを自動で監視して処理すること
-- S3 に送った写真をアプリで閲覧すること
-- 専用のバックエンドサーバー、Web の管理画面
+- iOS support
+- Login and user account management
+- Choosing photos from the gallery
+- Photo processing (cropping objects, removing backgrounds, sending resized images)
+- Deleting or moving photos on the device
+- Automatically monitoring and processing the folder while the app is closed
+- Viewing photos sent to S3 in the app
+- A dedicated backend server or web admin console
 
-## 5. 非機能要件
+## 5. Non-Functional Requirements
 
-### 5-1. 可用性
+### 5-1. Availability
 
-#### 5-1-1. 利用時間と停止可能時間
+#### 5-1-1. Service Hours and Allowable Downtime
 
-- 利用可能な時間帯: 24 時間 365 日。分類は端末上で行うため、いつでも使える。送信できるかどうかは、AWS（S3・Cognito）とネットワークが使えるかどうかに左右される。
-- 停止可能な時間帯: 定めない。アプリ側で計画的に止める必要はない。
+- Service hours: 24 hours a day, 365 days a year. Classification runs on the device, so it can be used at any time. Whether uploads succeed depends on the availability of AWS (S3, Cognito) and the network.
+- Allowable downtime: Not defined. There is no need for planned downtime on the app side.
 
-#### 5-1-2. 障害時の業務継続方針
+#### 5-1-2. Business Continuity Policy During Failures
 
-- 障害時に許容できる停止範囲: ネットワークや AWS の障害中は、送信が止まってもよい。
-- 障害時に継続が必要な業務:
-  - 分類は、障害中も続けられること。
-  - 送信できなかった写真は「失敗」として記録し、復旧後の一括処理で送り直せること（F-07）。写真が送られないまま、記録から消えてはいけない。
+- Acceptable scope of outage during failures: Uploads may stop while the network or AWS is down.
+- Work that must continue during failures:
+  - Classification must be able to continue during the failure.
+  - Photos that could not be sent are recorded as "failed" and can be resent in a batch run after recovery (F-07). A photo must never disappear from the records without having been sent.
 
-#### 5-1-3. バックアップ、復旧、冗長化
+#### 5-1-3. Backup, Recovery and Redundancy
 
-- バックアップ方針:
-  - 元の写真は端末に残るため、アプリとしてのバックアップは行わない。
-  - S3 の写真の保護（バージョニングなど）は、バケットを運用する人の判断に任せる。
-- 復旧方針:
-  - 処理記録が消えた場合は、全写真が未処理として扱われ、再送される。
-  - 送信ファイル名に一意IDを含めるため、上書きは起きない。そのため、二重送信を許容する。
-- 冗長化の要否と方針: 独自のサーバーを持たないため、冗長化は不要。S3・Cognito の可用性に依存する。
+- Backup policy:
+  - The original photos remain on the device, so the app does not perform backups.
+  - Protection of photos on S3 (versioning, etc.) is left to the judgement of whoever operates the bucket.
+- Recovery policy:
+  - If the processing records are lost, all photos are treated as unprocessed and sent again.
+  - Because upload file names include a unique ID, no overwriting occurs. Duplicate uploads are therefore accepted.
+- Need for and approach to redundancy: There is no in-house server, so redundancy is not needed. Availability depends on S3 and Cognito.
 
-### 5-2. 性能
+### 5-2. Performance
 
-#### 5-2-1. 想定利用者数とアクセス量
+#### 5-2-1. Expected Number of Users and Access Volume
 
-- 想定利用者数: 数人〜数十人（同じ S3 バケットを共有する）。
-- 想定アクセス量:
-  - 1 回の一括処理で、最大 1,000 枚程度を対象にする。
-  - 同時に送信している端末は、数台程度を想定する。
+- Expected number of users: A few to a few dozen people (sharing the same S3 bucket).
+- Expected access volume:
+  - Up to about 1,000 photos per batch run.
+  - A few devices uploading at the same time.
 
-#### 5-2-2. 応答時間の目安
+#### 5-2-2. Response Time Targets
 
-- 画面表示:
-  - 各画面は 1 秒以内に表示する。
-  - カメラのプレビューは、開いてから 2 秒以内に表示する。
-- 分類処理: 中程度の性能の Android 端末（arm64-v8a）で、1 枚あたり 1 秒以内を目標にする（画像の読み込みから推論まで）。
-- 登録処理（送信）:
-  - 写真 1 枚の送信時間は、通信環境に左右される。
-  - 撮影してから保存が完了するまでは 2 秒以内を目標にする。
-- 検索処理: 該当なし。
+- Screen display:
+  - Each screen is displayed within 1 second.
+  - The camera preview is displayed within 2 seconds of opening.
+- Classification: Target of within 1 second per photo on a mid-range Android device (arm64-v8a) (from loading the image through inference).
+- Registration (upload):
+  - The upload time for one photo depends on the network conditions.
+  - Target of within 2 seconds from taking a photo until saving completes.
+- Search: Not applicable.
 
-#### 5-2-3. 性能上の条件や制約
+#### 5-2-3. Performance Conditions and Constraints
 
-- 性能劣化を防ぐための条件:
-  - 分類と送信は、画面の描画とは別のスレッドで動かす。処理中も画面が固まらないようにする。
-  - 写真は 1 枚ずつ読み込んで処理し、終わったら解放する。大量の写真でもメモリ不足で落ちないようにする。
-  - 推論に使うモデルは、処理の開始時に 1 回だけ読み込む。
-  - 自動撮影（O-05）の監視は、カメラ画面を表示していて、自動撮影がオンの間だけ行う。解析は 1 秒あたり最大 5 フレームに抑え、写真の保存中は解析しない（発熱・電池の消費と、撮影の保存時間への影響を抑えるため）。
-- 性能上の制約事項:
-  - 推論は端末の CPU（使えれば GPU）で行うため、処理速度は端末の性能に左右される。
-  - 対象は 64bit の Android 端末とする。
+- Conditions to prevent performance degradation:
+  - Classification and uploading run on threads separate from screen rendering, so the screen does not freeze during processing.
+  - Photos are loaded and processed one at a time and released when done, so the app does not crash from running out of memory even with many photos.
+  - The model used for inference is loaded only once, when processing starts.
+  - Auto-capture (O-05) monitoring runs only while the Camera screen is displayed and auto-capture is on. Analysis is limited to at most 5 frames per second, and no analysis is done while a photo is being saved (to limit heat and battery drain and the impact on photo save time).
+- Performance constraints:
+  - Inference runs on the device CPU (or GPU if available), so processing speed depends on the device's performance.
+  - Target devices are 64-bit Android devices.
 
-### 5-3. セキュリティ
+### 5-3. Security
 
-#### 5-3-1. 認証、認可、権限管理
+#### 5-3-1. Authentication, Authorization and Permission Management
 
-- 認証方式:
-  - 利用者のログインはない。
-  - アプリは Cognito ID プールのゲストアクセス（未認証 ID）で、短時間だけ有効な一時的な権限を受け取る。
-- 認可の考え方:
-  - ゲストに割り当てる IAM ロールは、`{バケット}/{ベースフォルダ}/*` への `s3:PutObject` だけを許可する。
-  - 読み取り・一覧・削除は許可しない。
-- 権限管理の方針:
-  - アプリに AWS の固定アクセスキーを入れない。
-  - 設定画面は、アプリを使える人なら誰でも変更できる。ただし、実際に書き込めるのは IAM ロールで許可された場所だけである。
-  - 設定を変更できる人を制限する機能は O-04 とする。
-- 端末の権限:
-  - 写真の読み取りは、利用者が選んだフォルダだけに限る（Android のフォルダ選択の仕組みで、その都度許可を得る）。
-  - カメラの権限は、撮影機能を使うときに要求する。
+- Authentication method:
+  - There is no user login.
+  - The app obtains short-lived temporary credentials through guest access (unauthenticated identities) to a Cognito identity pool.
+- Authorization approach:
+  - The IAM role assigned to guests allows only `s3:PutObject` on `{bucket}/{base folder}/*`.
+  - Read, list and delete are not allowed.
+- Permission management policy:
+  - No fixed AWS access keys are embedded in the app.
+  - Anyone who can use the app can change the Settings screen. However, writes are possible only to the locations allowed by the IAM role.
+  - The feature to restrict who can change the settings is O-04.
+- Device permissions:
+  - Reading photos is limited to the folder the user chose (permission is granted each time through Android's folder picker mechanism).
+  - Camera permission is requested when the capture feature is used.
 
-#### 5-3-2. 通信と保存データの保護
+#### 5-3-2. Protection of Communication and Stored Data
 
-- 通信保護の要件: AWS との通信はすべて HTTPS（TLS）で行う。
-- 保存データ保護の要件:
-  - S3 バケットは非公開にし、Block Public Access を有効にする。
-  - S3 上の写真は、S3 のデフォルト暗号化（SSE-S3）で保存する。
-  - 端末内に保存する設定・処理記録は、アプリ専用の領域に置く。AWS の秘密情報は保存しない。
+- Communication protection requirements: All communication with AWS uses HTTPS (TLS).
+- Stored data protection requirements:
+  - The S3 bucket is private, with Block Public Access enabled.
+  - Photos on S3 are stored with S3 default encryption (SSE-S3).
+  - Settings and processing records stored on the device are kept in the app's private storage. No AWS secrets are stored.
 
-#### 5-3-3. ログ、監査、脆弱性対策
+#### 5-3-3. Logging, Auditing and Vulnerability Countermeasures
 
-- ログ管理の要件:
-  - アプリは処理結果（日時、元ファイル名、ラベル、S3 キー、成否、エラー内容）を処理記録として残す。
-  - 一時的な認証情報はログに出力しない。
-- 監査の要件: S3 への書き込みは、必要に応じて AWS CloudTrail（データイベント）または S3 サーバーアクセスログで追えるようにする。有効にするかどうかは、運用する人が決める。
-- 脆弱性対策の要件:
-  - 依存ライブラリは、既知の脆弱性がないか定期的に確認して更新する。
-  - ゲストアクセスでは、アプリを解析されると誰でも書き込めるリスクがある。このリスクは、次の対策で抑える。
-    - 書き込みは指定フォルダへの `PutObject` だけに限る。
-    - S3 のライフサイクルルールと AWS Budgets の費用アラートを設定することを推奨する。
+- Logging requirements:
+  - The app keeps processing results (date/time, original file name, label, S3 key, success/failure, error details) as processing records.
+  - Temporary credentials are not written to logs.
+- Auditing requirements: Writes to S3 can be traced, when needed, with AWS CloudTrail (data events) or S3 server access logs. Whether to enable them is decided by whoever operates the system.
+- Vulnerability countermeasure requirements:
+  - Dependency libraries are checked regularly for known vulnerabilities and updated.
+  - With guest access, there is a risk that anyone who reverse-engineers the app can write to the bucket. This risk is mitigated by the following measures:
+    - Writes are limited to `PutObject` on the specified folder.
+    - Setting an S3 lifecycle rule and an AWS Budgets cost alert is recommended.
 
-## 6. 確定事項・前提条件
+## 6. Decisions and Assumptions
 
-### 6-1. 確定事項（アイデア検討で合意済み）
+### 6-1. Decisions (agreed during idea review)
 
-- 写真 1 枚につきラベルを 1 つ決める。信頼度が最も高い物体のラベルを採用し、未検出なら `unknown` にする。
-- 保存先は、全員共有のラベル別フォルダとする。分類したら自動で送信する。
-- 分類・送信の入口は、設定で選んだフォルダの一括処理だけとする。カメラで撮影した写真は対象フォルダに保存し、次回の一括処理で分類・送信する（2026-12-05 変更）。
-- 端末の写真は削除しない。元の写真をそのまま送る。
-- ログインはない。送信の権限は Cognito ID プールのゲストアクセスで受け取る。
-- S3 の設定は、スマホアプリ内の設定画面で行う。
-- 対象は Android のみ。技術スタックは React Native + TypeScript／Kotlin ネイティブモジュール（CameraX・LiteRT）とする。
-- 最初は YOLO 標準モデル（COCO 80 クラス）を使う。モデルを差し替えられる作りにする。
-- YOLO26 が AGPL-3.0 のため、アプリのソースコードを AGPL-3.0 で公開する（2026-12-05 決定）。
-- 自動撮影（O-05）を追加する（2026-12-20 決定）。対象ラベルは複数選べ、選択とオン／オフはカメラ画面で行って保存する。連続撮影は、対象が画面から外れるまで行わない。信頼度は設定画面のしきい値をそのまま使う。
+- One label is decided per photo. The label of the object with the highest confidence is used; if nothing is detected, the label is `unknown`.
+- The destination is per-label folders shared by everyone. Photos are sent automatically once classified.
+- The only entry point for classification and sending is batch processing of the folder chosen in Settings. Photos taken with the camera are saved to the target folder and classified and sent in the next batch run (changed 2026-12-05).
+- Photos on the device are not deleted. The original photo is sent as-is.
+- There is no login. Upload permission is obtained through guest access to a Cognito identity pool.
+- S3 settings are configured on the Settings screen in the smartphone app.
+- Android only. The technology stack is React Native + TypeScript / Kotlin native modules (CameraX, LiteRT).
+- Start with the standard YOLO model (COCO, 80 classes). Design the app so the model can be swapped.
+- Because YOLO26 is licensed under AGPL-3.0, the app's source code is published under AGPL-3.0 (decided 2026-12-05).
+- Add auto-capture (O-05) (decided 2026-12-20). Multiple target labels can be chosen; the selection and on/off switch are set on the Camera screen and saved. No further photos are taken until the target leaves the view. The confidence threshold from the Settings screen is used as-is.
+- Add the UI language (O-06) (decided 2026-12-21). Japanese and English. Auto follows the app's Android language (with Android 13+ per-app language). The choice is made on the Settings screen, and the batch notification follows it. The design documents are kept in English from this version.
 
-### 6-2. 前提条件
+### 6-2. Assumptions
 
-- S3 バケット、Cognito ID プール、IAM ロールは、AWS 上であらかじめ用意されている（作成手順は設計フェーズで示す）。
-- 分類の精度は、使うモデルの精度に依存する。アプリとしての精度目標は設けない。
+- The S3 bucket, Cognito identity pool and IAM role are prepared on AWS in advance (setup steps are given in the design phase).
+- Classification accuracy depends on the accuracy of the model used. No accuracy target is set for the app.
 
-## 7. 未確定事項（確認待ち）
+## 7. Open Issues (awaiting confirmation)
 
-| No | 事項 | 本書での仮の決め | 確認先 |
+| No | Item | Tentative decision in this document | Confirm with |
 | --- | --- | --- | --- |
-| Q-01 | 送信ファイル名の形式 | `{撮影日時}_{一意ID}_{元ファイル名}` | 利用者（プロダクトオーナー） |
-| Q-02 | 対象の画像形式 | JPEG・PNG（HEIC は端末で読み込める場合だけ） | 利用者 |
-| Q-03 | サブフォルダを対象にするか | 対象にしない | 利用者 |
-| Q-04 | 信頼度しきい値の初期値 | 0.50 | 利用者 |
-| Q-05 | 送信失敗時のリトライ | その場で最大 3 回（間隔を指数的に延ばす）。それでも失敗すれば記録し、次回の一括処理で再送する | 利用者 |
-| Q-06 | 撮影した写真の保存先 | 対象フォルダに保存する（確定）。分類・送信は次回の一括処理で行う | 確定済み |
-| Q-07 | 設定画面の入力チェックの内容 | リージョンの形式、バケット名の命名規則、ベースフォルダの禁止文字（`..`、先頭の `/`、`\`）、ID プール ID の形式 | 設計フェーズで詳細化する |
-| Q-08 | 処理記録が消えたときの二重送信 | 許容する（5-1-3） | 利用者 |
+| Q-01 | Upload file name format | `{capture date/time}_{unique ID}_{original file name}` | User (product owner) |
+| Q-02 | Target image formats | JPEG, PNG (HEIC only if the device can decode it) | User |
+| Q-03 | Whether subfolders are targets | Not targets | User |
+| Q-04 | Default confidence threshold | 0.50 | User |
+| Q-05 | Retry on upload failure | Up to 3 times on the spot (with exponentially increasing intervals). If it still fails, record it and resend in the next batch run | User |
+| Q-06 | Save location for captured photos | Saved to the target folder (decided). Classification and sending happen in the next batch run | Decided |
+| Q-07 | Input validation on the Settings screen | Region format, bucket naming rules, forbidden characters in the base folder (`..`, leading `/`, `\`), identity pool ID format | To be detailed in the design phase |
+| Q-08 | Duplicate uploads when processing records are lost | Accepted (5-1-3) | User |
 
-## 8. 次の設計フェーズで重点的に詰める論点
+## 8. Key Issues to Work Out in the Next Design Phase
 
-- 「未処理」をどう判定するか。対象フォルダ内の写真を識別する方法（ファイルの URI、更新日時、サイズ、ハッシュなど）。
-- フォルダアクセスの方式（Storage Access Framework で選んだフォルダの権限を保持する方法）。
-- React Native とネイティブモジュール（Kotlin）の役割分担。進捗を画面に通知する方式。
-- YOLO モデルの入出力の仕様（入力サイズ、前処理、出力の解析、NMS）。ラベル一覧の持ち方。
-- Cognito の一時的な権限を取得・更新する方式と、S3 へ送信する方式（AWS SDK を使うか、自前の署名を実装するか）。
-- AWS 側の構成（バケットポリシー、IAM ロール、ID プールの設定）の手順。
+- How to determine "unprocessed": how to identify photos in the target folder (file URI, modification time, size, hash, etc.).
+- Folder access method (how to retain permission for a folder chosen through the Storage Access Framework).
+- Division of responsibilities between React Native and the native module (Kotlin). How progress is reported to the screen.
+- Input/output specification of the YOLO model (input size, preprocessing, output parsing, NMS). How the label list is held.
+- How Cognito temporary credentials are obtained and refreshed, and how uploads to S3 are done (use the AWS SDK or implement signing ourselves).
+- Steps for configuring the AWS side (bucket policy, IAM role, identity pool settings).

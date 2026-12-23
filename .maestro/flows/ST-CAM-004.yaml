@@ -6,8 +6,7 @@ tags:
 ---
 # 事前準備: scripts/prepare-case.sh ST-CAM-004（空の Pictures/snapsort-test）。カメラの権限は許可済み。
 # 後始末と手順 5（保存先に SNAP_ の JPEG が 1 枚）: scripts/snap-files.sh expect 1（run-case.sh が実行）。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/wait-ready.yaml
 
 # ST-CAM-003 の状態

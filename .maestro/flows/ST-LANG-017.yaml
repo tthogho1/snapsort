@@ -1,0 +1,108 @@
+appId: com.snapsort
+name: ST-LANG-017 Changing the language while a batch runs is allowed, and the progress text switches
+tags:
+  - system
+  - ui-language
+  - batch
+  - aws
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-017（APP_LOCALE=en-US。Pictures/snapsort-test に 300 枚）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。後始末: S3 の削除（scripts/s3-cleanup.sh）。
+# 注: 処理が手順 3 より前に終わると失敗する（その場合は写真を増やして再実行。仕様書の注記どおり）。
+- launchApp
+- runFlow:
+    file: ../subflows/lang-configure-valid.yaml
+    env:
+      SAVED_TEXT: "Settings saved"
+- assertVisible:
+    id: start-button
+    text: "Start processing"
+    enabled: true
+
+# 手順 1: 開始し、進捗が出たら設定を開く
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible:
+      id: progress-text
+      text: "Classifying photos \\(\\d+ / 300\\)"
+    timeout: 120000
+# 300 枚でも処理が終わる前にホームへ戻るため、このあたりは goto-settings / scroll-to / lang-choose
+# （先頭へ戻して探し直す・言語の欄を 2 回出し直す）を使わず、設定タブのスクロール位置（直前の保存の位置）から
+# 直接スワイプする最短の手順にしている。固定の待ちは入れない。
+- tapOn:
+    id: tab-settings
+
+# 手順 2: ほかの設定は変えられない（save-blocked は save-button の直上）
+- repeat:
+    while:
+      notVisible:
+        id: save-button
+    times: 3
+    commands:
+      - swipe:
+          start: 95%, 55%
+          end: 95%, 20%
+- repeat:
+    while:
+      notVisible:
+        id: save-button
+    times: 14
+    commands:
+      - swipe:
+          start: 95%, 20%
+          end: 95%, 55%
+- assertVisible:
+    id: save-blocked
+    text: "Settings cannot be changed while photos are being processed"
+- assertVisible:
+    id: save-button
+    enabled: false
+
+# 手順 3: 言語の行は使える。設定が日本語になり、処理は止まらない
+# 言語の欄は保存・接続テストのすぐ下。見えるまで 1 回ずつ下へ送って、日本語を押す
+- repeat:
+    while:
+      notVisible:
+        id: language-ja
+    times: 4
+    commands:
+      - swipe:
+          start: 95%, 55%
+          end: 95%, 30%
+- tapOn:
+    id: language-ja
+# 言語の切り替えで画面が描き直され、欄がずれることがあるので、選択状態が見えるまで小さく送る
+- repeat:
+    while:
+      notVisible:
+        id: language-ja
+        checked: true
+    times: 3
+    commands:
+      - swipe:
+          start: 95%, 50%
+          end: 95%, 40%
+- assertVisible: "表示言語"
+- assertVisible:
+    id: language-ja
+    checked: true
+- takeScreenshot: ST-LANG-017_SETTINGS
+
+# 手順 4: ホームの進捗が日本語
+- runFlow: ../subflows/goto-home.yaml
+- extendedWaitUntil:
+    visible:
+      id: progress-text
+      text: "写真を分類しています（\\d+ / 300）"
+    timeout: 120000
+- assertNotVisible: "Classifying photos.*"
+- takeScreenshot: ST-LANG-017_JA_PROGRESS
+
+# 手順 5: 正常に完了し、日本語の結果
+- extendedWaitUntil:
+    visible: "完了しました。送信 300 件（うち unknown \\d+ 件）、失敗 0 件"
+    timeout: 1800000
+- assertNotVisible:
+    id: progress-panel
+- takeScreenshot: ST-LANG-017_END

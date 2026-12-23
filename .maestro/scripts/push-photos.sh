@@ -5,6 +5,7 @@
 #   empty   : snapsort-test / snapsort-test2 を空で作る（写真なし）
 #   three   : bus.jpg / people.jpg / plain.png の 3 枚（期待ラベル bus / person / unknown）
 #   sixty   : 3 種を名前を変えて 60 枚（copy_001.* 〜。bus / person / plain を 20 枚ずつ）
+#   threehundred : 3 種を名前を変えて 300 枚（copy_001.* 〜。bus / person / plain を 100 枚ずつ。ST-LANG-017 用）
 #   tree    : three + memo.txt（画像でない）+ sub/（サブフォルダに写真 1 枚）
 #   broken  : three + broken.jpg（画像として読めない）
 #
@@ -17,7 +18,7 @@
 # 環境変数: ANDROID_SERIAL（既定 emulator-5554）。
 set -euo pipefail
 
-dataset="${1:?usage: push-photos.sh <empty|three|sixty|tree|broken>}"
+dataset="${1:?usage: push-photos.sh <empty|three|sixty|threehundred|tree|broken>}"
 serial="${ANDROID_SERIAL:-emulator-5554}"
 adb_() { adb -s "$serial" "$@"; }
 
@@ -56,6 +57,16 @@ case "$dataset" in
   three) add_three ;;
   sixty)
     for i in $(seq 1 60); do
+      n="$(printf '%03d' "$i")"
+      case $((i % 3)) in
+        1) cp "$img/bus.jpg" "$stage/copy_$n.jpg" ;;
+        2) cp "$img/person.jpg" "$stage/copy_$n.jpg" ;;
+        0) cp "$work/plain.png" "$stage/copy_$n.png" ;;
+      esac
+    done
+    ;;
+  threehundred)
+    for i in $(seq 1 300); do
       n="$(printf '%03d' "$i")"
       case $((i % 3)) in
         1) cp "$img/bus.jpg" "$stage/copy_$n.jpg" ;;

@@ -7,8 +7,7 @@ tags:
 # 事前準備: scripts/auto-run-case.sh ST-AUTO-004（空の Pictures/snapsort-test）。カメラの権限は許可済み。
 # 前提の「対象に cat だけを選んである」は、フローの冒頭で ST-AUTO-002 の方法（auto-pick-label）で作る。
 # 後始末: snap-files.sh expect 0（auto-run-case.sh が実行）。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/setup-camera.yaml
 - tapOn:
     id: tab-camera

@@ -253,3 +253,38 @@
 
 - `onChange` の呼び出し回数が 0
 - 表示が `0.70` に変わる
+
+
+## 2026-12-21 additions (O-06)
+
+- Feature: UI language (changes/20261221-ui-language)
+- Target: `ThresholdSlider` text from `useI18n()` (`t.settings.threshold`, `t.settings.thresholdHint`)
+- Input: detailed design 7-2 (ThresholdSlider, SettingsScreen), 5-3
+- Language of this section: English (user decision 2026-12-21).
+- Policy: same as above (Jest + RNTL, execution method jest). Existing cases run without a provider (Japanese) and do not change. The English case wraps the component in `I18nContext.Provider` with the `en` table.
+
+## UT-SLD-011 English label, hint and accessibility label in an English context
+
+- **ID**: UT-SLD-011
+- **観点**: 正常値
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+The label, the explanation and the slider's accessibility label are English, and the numbers and behaviour do not change with the language.
+
+### Preconditions
+
+- Wrapper with the `en` table; the same props as UT-SLD-009 (value `0.55`, no error)
+
+### Input
+
+- `render(<ThresholdSlider ... />)`; move the slider to `0.60`
+
+### Expected result
+
+- The text `Confidence threshold` is shown, and the slider's `accessibilityLabel` is `Confidence threshold`
+- The hint `Photos whose detections are all below this confidence are classified as unknown` is shown
+- The value is shown as `0.55` (two decimals, as in UT-SLD-005); `onChange` is called with `0.6` (UT-SLD-004 is unchanged)
+- No Japanese characters appear in the rendered text

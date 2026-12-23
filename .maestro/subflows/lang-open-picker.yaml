@@ -1,0 +1,15 @@
+appId: com.snapsort
+---
+# auto-open-picker.yaml の言語指定版（元は画面の題が「自動撮影する対象」固定）。入力: TITLE（What to auto-capture / 自動撮影する対象）。
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-pick
+      enabled: true
+    timeout: 15000
+- tapOn:
+    id: auto-capture-pick
+- extendedWaitUntil:
+    visible:
+      id: label-filter
+    timeout: 10000
+- assertVisible: ${TITLE}

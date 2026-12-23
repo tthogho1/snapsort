@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.snapsort.common.AppLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -114,6 +115,16 @@ class SettingsRepository(
         }
     }
 
+    /** The UI language setting (O-06). An unknown stored value reads as [AppLanguage.AUTO]. */
+    val language: Flow<AppLanguage> =
+        store.data.map { AppLanguage.fromJs(it[Keys.APP_LANGUAGE]) ?: AppLanguage.AUTO }
+
+    suspend fun currentLanguage(): AppLanguage = language.first()
+
+    suspend fun saveLanguage(value: AppLanguage) {
+        store.edit { it[Keys.APP_LANGUAGE] = value.js }
+    }
+
     private fun Preferences.toSettings() =
         Settings(
             targetFolderUri = this[Keys.TARGET_FOLDER_URI],
@@ -138,5 +149,6 @@ class SettingsRepository(
         val COGNITO_IDENTITY_ID = stringPreferencesKey("cognito_identity_id")
         val AUTO_CAPTURE_ENABLED = booleanPreferencesKey("auto_capture_enabled")
         val AUTO_CAPTURE_LABELS = stringSetPreferencesKey("auto_capture_labels")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
     }
 }

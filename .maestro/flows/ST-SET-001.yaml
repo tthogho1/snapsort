@@ -5,8 +5,7 @@ tags:
   - settings
 ---
 # 事前準備: scripts/prepare-case.sh ST-SET-001（端末のフォルダ作成）。写真は不要。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/wait-ready.yaml
 
 # 手順 2: 「対象フォルダ」の下が「未設定」。黄色い案内と「設定を開く」。「処理を開始」は押せない

@@ -7,7 +7,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { AppState, PermissionsAndroid, type AppStateStatus } from 'react-native';
 import App from '../../src/App';
-import { MSG } from '../../src/messages';
+import { ja as MSG } from '../../src/i18n';
 import NativeSnapSort from '../../src/specs/NativeSnapSort';
 import { Commands } from '../../src/specs/SnapCameraViewNativeComponent';
 import { pinAppState, restoreAppState } from '../../src/test/appState';

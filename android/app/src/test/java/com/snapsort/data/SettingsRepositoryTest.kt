@@ -1,6 +1,8 @@
 package com.snapsort.data
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import com.snapsort.common.AppLanguage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,6 +20,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 
 class SettingsRepositoryTest {
@@ -528,5 +533,135 @@ class SettingsRepositoryTest {
                 repo.saveAutoCapture(AutoCaptureSettings(true, labels))
                 assertEquals(labels, repo.currentAutoCapture().labels, "UT-SET-024 $label")
             }
+        }
+
+    // ---- UI language (O-06, 2026-12-21) ----
+
+    private val languageKey = androidx.datastore.preferences.core.stringPreferencesKey("app_language")
+
+    /** A store and repository on their own file (the shared one stays untouched). */
+    private suspend fun <R> withLangStore(
+        file: String,
+        block: suspend (androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>, SettingsRepository) -> R,
+    ): R {
+        val langScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val store = PreferenceDataStoreFactory.create(scope = langScope) { File(dir, file) }
+            return block(store, SettingsRepository(store))
+        } finally {
+            langScope.cancel()
+        }
+    }
+
+    @Test
+    fun `UT-SET-025 nothing saved - the language is AUTO`() =
+        runTest {
+            assertEquals(AppLanguage.AUTO, repo.currentLanguage(), "UT-SET-025 current")
+            assertEquals(AppLanguage.AUTO, repo.language.first(), "UT-SET-025 flow")
+        }
+
+    @ParameterizedTest
+    @EnumSource(AppLanguage::class)
+    fun `UT-SET-026 a saved language is read back`(language: AppLanguage) =
+        runTest {
+            repo.saveLanguage(language)
+            assertEquals(language, repo.currentLanguage(), "UT-SET-026 $language")
+        }
+
+    @Test
+    fun `UT-SET-026 overwrites in any order`() =
+        runTest {
+            for (l in listOf(AppLanguage.JA, AppLanguage.EN, AppLanguage.AUTO, AppLanguage.JA)) {
+                repo.saveLanguage(l)
+                assertEquals(l, repo.currentLanguage(), "UT-SET-026 sequence $l")
+            }
+            repo.saveLanguage(AppLanguage.EN)
+            repo.saveLanguage(AppLanguage.AUTO)
+            assertEquals(AppLanguage.AUTO, repo.currentLanguage(), "UT-SET-026 AUTO after EN")
+        }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["fr", "JA", "ja-JP", ""])
+    fun `UT-SET-027 an unknown stored value is read as AUTO`(stored: String) =
+        runTest {
+            withLangStore("lang-unknown.preferences_pb") { store, r ->
+                store.edit { it[languageKey] = stored }
+                assertEquals(AppLanguage.AUTO, r.currentLanguage(), "UT-SET-027 current '$stored'")
+                assertEquals(AppLanguage.AUTO, r.language.first(), "UT-SET-027 flow '$stored'")
+            }
+        }
+
+    @Test
+    fun `UT-SET-028 the key name and type are fixed as in design 4-2`() =
+        runTest {
+            withLangStore("lang-keys.preferences_pb") { store, r ->
+                for ((language, raw) in listOf(AppLanguage.JA to "ja", AppLanguage.EN to "en", AppLanguage.AUTO to "auto")) {
+                    r.saveLanguage(language)
+                    val prefs = store.data.first()
+                    assertEquals(raw, prefs[languageKey], "UT-SET-028 value $language")
+                    val entry = prefs.asMap().entries.single { it.key.name == "app_language" }
+                    assertTrue(entry.value is String, "UT-SET-028 type $language")
+                }
+            }
+        }
+
+    @Test
+    fun `UT-SET-029 the language is independent from the other settings`() =
+        runTest {
+            repo.saveS3(std)
+            repo.saveTargetFolder("content://tree/photos", "photos")
+            repo.saveCognitoIdentityId(guest)
+            repo.saveAutoCapture(AutoCaptureSettings(true, setOf("dog")))
+            repo.saveLanguage(AppLanguage.EN)
+
+            // A: saving the language leaves everything else alone
+            val before = repo.current()
+            repo.saveLanguage(AppLanguage.JA)
+            assertEquals(before, repo.current(), "UT-SET-029 A settings")
+            assertEquals(guest, repo.current().cognitoIdentityId, "UT-SET-029 A guest")
+            assertEquals(AutoCaptureSettings(true, setOf("dog")), repo.currentAutoCapture(), "UT-SET-029 A auto")
+
+            // B: the other saves leave the language alone
+            repo.saveLanguage(AppLanguage.EN)
+            repo.saveS3(std.copy(bucket = "other-bucket", confidenceThreshold = 0.3f))
+            repo.saveTargetFolder("content://tree/other", "other")
+            repo.saveCognitoIdentityId("ap-northeast-1:guest-id-2")
+            repo.saveAutoCapture(AutoCaptureSettings(false, setOf("cat")))
+            assertEquals(AppLanguage.EN, repo.currentLanguage(), "UT-SET-029 B")
+        }
+
+    @Test
+    fun `UT-SET-030 the language Flow emits after every save`() =
+        runTest {
+            val values = java.util.concurrent.CopyOnWriteArrayList<AppLanguage>()
+            val job = scope.launch(Dispatchers.Unconfined) { repo.language.collect { values.add(it) } }
+            awaitCondition("initial value") { values.lastOrNull() == AppLanguage.AUTO }
+
+            repo.saveLanguage(AppLanguage.JA)
+            awaitCondition("JA") { values.lastOrNull() == AppLanguage.JA }
+            repo.saveLanguage(AppLanguage.EN)
+            awaitCondition("EN") { values.lastOrNull() == AppLanguage.EN }
+            repo.saveLanguage(AppLanguage.EN)
+            repo.saveLanguage(AppLanguage.AUTO)
+            awaitCondition("AUTO") { values.lastOrNull() == AppLanguage.AUTO }
+            job.cancel()
+
+            val seq = values.toList().distinctUntilChangedList()
+            assertEquals(AppLanguage.AUTO, seq.first(), "UT-SET-030 first")
+            assertEquals(AppLanguage.AUTO, seq.last(), "UT-SET-030 last")
+            assertTrue(seq.indexOf(AppLanguage.JA) in 0 until seq.indexOf(AppLanguage.EN), "UT-SET-030 order $seq")
+            assertEquals(seq.last(), repo.currentLanguage(), "UT-SET-030 current equals last")
+        }
+
+    @Test
+    fun `UT-SET-031 another instance reads the same language from the same file`() =
+        runTest {
+            repo.saveLanguage(AppLanguage.JA)
+
+            scope.coroutineContext[Job]!!.cancelAndJoin()
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            repo = SettingsRepository(PreferenceDataStoreFactory.create(scope = scope) { File(dir, "settings.preferences_pb") })
+
+            assertEquals(AppLanguage.JA, repo.currentLanguage(), "UT-SET-031")
         }
 }

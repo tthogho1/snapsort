@@ -8,6 +8,7 @@ export type {
   ConnectionResult,
   FieldError,
   FolderInfo,
+  LanguageSettings,
   ModelInfo,
   SaveResult,
   Settings,

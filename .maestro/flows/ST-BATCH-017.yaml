@@ -5,7 +5,7 @@ tags:
   - batch
   - aws
 ---
-# 事前準備: scripts/prepare-case.sh ST-BATCH-017（snapsort-test に 60 枚）。
+# 事前準備: scripts/prepare-case.sh ST-BATCH-017（snapsort-test に 300 枚）。
 # 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。後始末: S3 の削除（scripts/s3-cleanup.sh）。
 - runFlow: ../subflows/setup-batch.yaml
 - tapOn:
@@ -16,11 +16,21 @@ tags:
     timeout: 30000
 
 # 手順 2-3: 処理中に設定タブ → 「保存」の上に理由、「保存」「フォルダを選択」が押せない
-- runFlow: ../subflows/goto-settings.yaml
-- runFlow:
-    file: ../subflows/scroll-to.yaml
-    env:
-      TARGET_ID: save-blocked
+# 処理が終わる前に確認するため、goto-settings / scroll-to（先頭へ戻して探し直す）は使わず、
+# 設定タブのスクロール位置（直前の保存の位置）から save-blocked へ直接スワイプする。
+# save-blocked は設定画面の最下部（save-button の直上）にあるため、下方向のみに探す。
+# 見えていればスワイプしない。見えるまで下へスワイプ（一番下に着いたらそれ以上動かない）。
+- tapOn:
+    id: tab-settings
+- repeat:
+    while:
+      notVisible:
+        id: save-blocked
+    times: 10
+    commands:
+      - swipe:
+          start: 95%, 55%
+          end: 95%, 20%
 - assertVisible:
     id: save-blocked
     text: "処理中は設定を変更できません"
@@ -33,10 +43,16 @@ tags:
 - assertVisible:
     id: save-blocked
 - assertNotVisible: "設定を保存しました"
-- runFlow:
-    file: ../subflows/scroll-to.yaml
-    env:
-      TARGET_ID: pick-folder-button
+# pick-folder-button は画面の先頭付近（save-blocked の上）。処理中に確認するため上へ直接スワイプする
+- repeat:
+    while:
+      notVisible:
+        id: pick-folder-button
+    times: 14
+    commands:
+      - swipe:
+          start: 95%, 20%
+          end: 95%, 55%
 - assertVisible:
     id: pick-folder-button
     enabled: false
@@ -54,7 +70,7 @@ tags:
 - extendedWaitUntil:
     notVisible:
       id: save-blocked
-    timeout: 600000
+    timeout: 1800000
 - runFlow:
     file: ../subflows/scroll-to.yaml
     env:
@@ -72,5 +88,5 @@ tags:
 
 # 処理は設定画面を開いている間も止まらず、最後まで進む
 - runFlow: ../subflows/goto-home.yaml
-- assertVisible: "完了しました。送信 60 件（うち unknown 20 件）、失敗 0 件"
+- assertVisible: "完了しました。送信 300 件（うち unknown 100 件）、失敗 0 件"
 - takeScreenshot: ST-BATCH-017_END

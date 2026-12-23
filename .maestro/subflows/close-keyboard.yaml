@@ -1,0 +1,11 @@
+appId: com.snapsort
+---
+# 設定画面で入力したあと、ソフトキーボードを閉じる（タブバーが隠れて goto-* が失敗するのを防ぐ）。
+# hideKeyboard は使わない（キーボードがないと「戻る」になる）。入力欄でない Text の
+# しきい値の数字（threshold-value）を 1 回押すとキーボードが閉じる（configure-valid.yaml と同じ手順）。
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: threshold-value
+- tapOn:
+    id: threshold-value

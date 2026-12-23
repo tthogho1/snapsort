@@ -14,7 +14,7 @@ import { colors, space } from '../components/theme';
 import { useBatch } from '../hooks/useBatch';
 import { useSettings } from '../hooks/useSettings';
 import { useToast } from '../hooks/useToast';
-import { MSG } from '../messages';
+import { useI18n } from '../i18n/useI18n';
 
 export function HomeScreen() {
   const navigation = useNavigation<{
@@ -48,21 +48,22 @@ export function HomeScreen() {
   };
 
   const loading = settings === null && loadError === null;
+  const { t } = useI18n();
 
   return (
     <View style={styles.screen}>
       <ScrollView contentContainerStyle={styles.content} testID="home-screen">
         <View style={styles.folder}>
-          <Text style={styles.label}>対象フォルダ</Text>
+          <Text style={styles.label}>{t.home.targetFolder}</Text>
           <Text style={styles.folderName} testID="home-folder-name">
-            {loading ? '…' : settings?.targetFolderName ?? '未設定'}
+            {loading ? '…' : settings?.targetFolderName ?? t.common.notSet}
           </Text>
         </View>
 
         {!loading && !isComplete ? (
           <SetupBanner
-            message={MSG.MSG_001}
-            actionLabel="設定を開く"
+            message={t.MSG_001}
+            actionLabel={t.common.openSettings}
             onAction={() => navigation.navigate('Settings')}
             testID="setup-banner"
           />
@@ -71,10 +72,10 @@ export function HomeScreen() {
         <Button
           title={
             isRunning
-              ? '処理中です'
+              ? t.home.running
               : starting
-              ? '開始しています…'
-              : '処理を開始'
+              ? t.common.starting
+              : t.home.start
           }
           disabled={loading || !isComplete || isRunning || starting}
           onPress={onStart}

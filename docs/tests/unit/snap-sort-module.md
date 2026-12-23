@@ -1517,3 +1517,253 @@ DataStore への書き込みが失敗したとき（`IOException`）、`E_UNEXPE
 
 - それぞれの Promise に、それぞれの入力から決まる値が resolve される
 - どちらも reject されない
+
+
+## 2026-12-21 additions (O-06)
+
+- Feature: UI language (changes/20261221-ui-language)
+- Target: `bridge/SnapSortModule.kt` (`getLanguageSettings`, `saveLanguage`)
+- Input: detailed design 2-4 (SnapSortModule), 3-2 (error handling: expected errors `promise.reject(code, message)`, unexpected `E_UNEXPECTED`), 4-2 (`app_language`), 6-1 (Codegen spec: `getLanguageSettings(): { language, deviceLanguage }`, `saveLanguage(language: string): null`), 1-9
+- Language of this section: English (user decision 2026-12-21).
+
+### Policy of the added cases
+
+- Same as above: JUnit 5 + Robolectric + MockK, `Arguments.createMap()` replaced by the recording fake map, completion awaited with `verify(timeout = 5000)`, execution method junit.
+- `sl.settings` is a MockK `SettingsRepository` (`currentLanguage()`, `saveLanguage(...)`). The device language is controlled with the Robolectric qualifier (`ja` / `en`) of `reactApplicationContext`.
+- The channel rename is observed through a MockK construction mock of `BatchNotifications` (`mockkConstructor(BatchNotifications::class)`, `every { anyConstructed<BatchNotifications>().renameChannel(any()) }`), and the log through the MockK logger `sl.logger` (`w(...)`).
+
+## UT-MOD-061 getLanguageSettings resolves the saved setting and the device language
+
+- **ID**: UT-MOD-061
+- **観点**: 正常値
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+The map has exactly two string fields: the saved setting and what `auto` resolves to.
+
+### Preconditions
+
+- `currentLanguage()` returns `JA` / `EN` / `AUTO`; the phone is `en` / `ja` / `ja` (`@ParameterizedTest`)
+
+### Input
+
+- `getLanguageSettings(promise)`
+
+### Expected result
+
+- The promise is resolved once with a map: `{ language: "ja", deviceLanguage: "en" }` / `{ "en", "ja" }` / `{ "auto", "ja" }`
+- `deviceLanguage` is never `"auto"`; the map has no other key; nothing is rejected
+
+## UT-MOD-062 getLanguageSettings with nothing saved gives auto
+
+- **ID**: UT-MOD-062
+- **観点**: 境界値
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+A fresh install (repository default) and a phone language that is neither Japanese nor English.
+
+### Preconditions
+
+- `currentLanguage()` returns `AUTO` (the repository default); the phone is `fr`
+
+### Input
+
+- `getLanguageSettings(promise)`
+
+### Expected result
+
+- `{ language: "auto", deviceLanguage: "en" }`
+
+## UT-MOD-063 getLanguageSettings rejects with E_UNEXPECTED when reading fails
+
+- **ID**: UT-MOD-063
+- **観点**: 例外ハンドリング
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+A failure to read the setting rejects; it does not leave the promise pending.
+
+### Preconditions
+
+- `currentLanguage()` throws `IOException`
+
+### Input
+
+- `getLanguageSettings(promise)`
+
+### Expected result
+
+- The promise is rejected once with code `E_UNEXPECTED`; `resolve` is not called
+
+## UT-MOD-064 saveLanguage saves a valid value and resolves null
+
+- **ID**: UT-MOD-064
+- **観点**: 正常値
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+The three accepted values reach the repository as the matching `AppLanguage`.
+
+### Preconditions
+
+- `saveLanguage` of the repository succeeds; `renameChannel` is mocked
+
+### Input
+
+- `saveLanguage("auto")` / `saveLanguage("ja")` / `saveLanguage("en")` (`@ParameterizedTest`)
+
+### Expected result
+
+- `settings.saveLanguage` is called once with `AUTO` / `JA` / `EN`
+- The promise is resolved once with `null`; not rejected
+
+## UT-MOD-065 saveLanguage renames the notification channel to the resolved language
+
+- **ID**: UT-MOD-065
+- **観点**: 組み合わせ
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+The channel follows the language that will be shown: the setting, or the phone's language for `auto`.
+
+### Preconditions
+
+- Phone language and input (`@ParameterizedTest`): (`ja`, `"auto"`) / (`en`, `"auto"`) / (`en`, `"ja"`) / (`ja`, `"en"`)
+
+### Input
+
+- `saveLanguage(input)`
+
+### Expected result
+
+- `renameChannel` is called once with `JA` / `EN` / `JA` / `EN`
+- It is called after the repository save (the language is stored first); the promise resolves `null`
+
+## UT-MOD-066 saveLanguage rejects an invalid value with E_UNEXPECTED and saves nothing
+
+- **ID**: UT-MOD-066
+- **観点**: 異常値
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+An unknown language must never be stored or change the channel.
+
+### Preconditions
+
+- None
+
+### Input
+
+- `"fr"` / `"JA"` / `"ja-JP"` / `""` / `" ja"` (`@ParameterizedTest`)
+
+### Expected result
+
+- The promise is rejected once with code `E_UNEXPECTED`; the message mentions the unknown language
+- `settings.saveLanguage` is never called; `renameChannel` is never called; `resolve` is not called
+
+## UT-MOD-067 saveLanguage still succeeds when the channel rename fails
+
+- **ID**: UT-MOD-067
+- **観点**: 例外ハンドリング
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+The rename is cosmetic. The language is already saved, so a failure is logged and the call still succeeds (code review fix).
+
+### Preconditions
+
+- `renameChannel` throws `RuntimeException("boom")` (also tested with `SecurityException`)
+
+### Input
+
+- `saveLanguage("en")`
+
+### Expected result
+
+- `settings.saveLanguage(EN)` was called once
+- `sl.logger.w` is called once with a message containing `could not rename the notification channel` and `boom`
+- The promise is resolved once with `null`; not rejected
+
+## UT-MOD-068 saveLanguage rejects with E_UNEXPECTED when saving fails
+
+- **ID**: UT-MOD-068
+- **観点**: 例外ハンドリング
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+If the repository cannot write, the JS side must hear about it (it reverts the screen and shows MSG-035).
+
+### Preconditions
+
+- `settings.saveLanguage` throws `IOException`
+
+### Input
+
+- `saveLanguage("ja")`
+
+### Expected result
+
+- The promise is rejected once with `E_UNEXPECTED`; `renameChannel` is not called; `resolve` is not called
+
+## UT-MOD-069 the language can be saved while a batch is running
+
+- **ID**: UT-MOD-069
+- **観点**: 条件分岐
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+Unlike S3 settings (UT-MOD-014), the language is not locked by a running batch (like the auto-capture settings, UT-MOD-059).
+
+### Preconditions
+
+- A batch is running (the state that makes `saveSettings` reject with `E_BATCH_RUNNING`)
+
+### Input
+
+- `saveLanguage("ja")`
+
+### Expected result
+
+- The promise is resolved with `null`; `E_BATCH_RUNNING` is not used; `BatchScheduler` / `BatchRunDao` are not touched
+
+## UT-MOD-070 repeated language calls settle independently
+
+- **ID**: UT-MOD-070
+- **観点**: 非同期処理
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+A failed call does not affect the next one, and each promise settles exactly once. The order of calls is the JS side's job (language-provider.md UT-LPV-009).
+
+### Preconditions
+
+- None
+
+### Input
+
+- `saveLanguage("fr")` (invalid), then `saveLanguage("ja")`, then `getLanguageSettings()` (separate promises)
+
+### Expected result
+
+- First rejected `E_UNEXPECTED`; second resolved `null`; third resolved with a map; each promise settled once

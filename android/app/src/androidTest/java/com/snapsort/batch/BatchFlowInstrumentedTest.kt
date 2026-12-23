@@ -231,7 +231,8 @@ class BatchFlowInstrumentedTest {
                     .getCharSequence(Notification.EXTRA_TEXT)
                     ?.toString()
                     .orEmpty()
-            val progressHead = target.getString(R.string.batch_progress, 0, 0).substringBefore("（")
+            // The text up to the counts, in whichever language the device shows (O-06).
+            val progressHead = target.getString(R.string.batch_progress, 0, 0).substringBefore("0")
             assertTrue("the text is the progress message (MSG-003): $text", text.startsWith(progressHead))
 
             cancelAndAwait(runId)

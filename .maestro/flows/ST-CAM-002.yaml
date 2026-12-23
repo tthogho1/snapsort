@@ -5,9 +5,8 @@ tags:
   - camera
   - permission
 ---
-# 事前準備: scripts/prepare-case.sh ST-CAM-002。カメラの権限は「未決定」で起動する（clearState + permissions: all: unset）。
+# 事前準備: scripts/prepare-case.sh ST-CAM-002。カメラの権限は「未決定」で起動する（runner のデータ消去 + permissions: all: unset）。
 - launchApp:
-    clearState: true
     permissions:
       all: unset
 - runFlow: ../subflows/wait-ready.yaml

@@ -1,0 +1,10 @@
+appId: com.snapsort
+---
+# アプリを完全に終了して開き直す（データは消さない）。ホーム画面（start-button）が出るまで待つ。
+- launchApp:
+    appId: com.snapsort
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      id: start-button
+    timeout: 60000

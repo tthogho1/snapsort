@@ -5,8 +5,7 @@ tags:
 ---
 # 事前準備なし（写真不要）。ネットワーク不要。
 # 経路: RN → TurboModule(Codegen) → SnapSortModule → ModelLoader → 設定画面
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/wait-ready.yaml
 # 手順 1: ホームが初期表示
 - assertVisible:

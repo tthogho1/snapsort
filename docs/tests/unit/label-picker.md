@@ -462,3 +462,40 @@ Modal の `onRequestClose` で `onCancel` が呼ばれ、`onDone` は呼ばれ�
 
 - 行が 0 件。例外なし
 - `onDone` が `[]`
+
+
+## 2026-12-21 additions (O-06)
+
+- Feature: UI language (changes/20261221-ui-language)
+- Target: `LabelPicker` text from `useI18n()` (`t.labelPicker.title`, `filter`, `selected`, `cancel`, `done`)
+- Input: detailed design 7-2 (LabelPicker), 5-3
+- Language of this section: English (user decision 2026-12-21).
+- Policy: same as above (Jest + RNTL, execution method jest). Existing cases run without a provider (Japanese) and do not change. The English case wraps the component in `I18nContext.Provider` with the `en` table.
+
+## UT-LP-019 English title, filter hint, count and buttons in an English context
+
+- **ID**: UT-LP-019
+- **観点**: 正常値
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+All texts of the open picker in English. Label names (YOLO classes) are shown as they are, and the buttons still do the same thing.
+
+### Preconditions
+
+- Wrapper with the `en` table; the same props as UT-LP-003 (labels `['person', 'cat', 'dog']`, saved selection `['cat']`, picker open)
+
+### Input
+
+- `render(<LabelPicker ... />)`; press `dog` (now `cat` and `dog` are checked); press the done button; in a second render press the cancel button
+
+### Expected result
+
+- Title `What to auto-capture`; the filter field's placeholder `Filter (e.g. dog)`
+- Count `1 selected` at first, `2 selected` after pressing `dog`
+- Button texts `Cancel` and `Done`
+- Label rows show `person`, `cat`, `dog` unchanged
+- Done calls `onDone(['cat', 'dog'])` (model order); Cancel calls `onCancel` once and not `onDone` (same behaviour as UT-LP-005 and UT-LP-007)
+- No Japanese characters appear in the rendered text

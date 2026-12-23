@@ -1,0 +1,78 @@
+appId: com.snapsort
+name: ST-LANG-015 Auto-capture status and the message after a manual photo follow the chosen language
+tags:
+  - system
+  - ui-language
+  - camera
+  - auto-capture
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-015（APP_LOCALE=en-US。空の Pictures/snapsort-test）。カメラの権限は許可済み。
+# しきい値は初期値のまま（0.50。エミュレータの部屋が写るだけでは自動撮影されない。auto-capture.md 参照）。
+# 後始末（手順 5）: 撮った SNAP_*.jpg の 2 枚の確認と削除は lang-run-case.sh が snap-files.sh expect 2 で行う。
+- launchApp
+- runFlow: ../subflows/setup-camera.yaml
+- tapOn:
+    id: tab-camera
+- runFlow:
+    file: ../subflows/lang-wait-camera-preview.yaml
+    env:
+      SHUTTER: "Take photo"
+- runFlow:
+    file: ../subflows/lang-pick-label.yaml
+    env:
+      LABEL: cat
+      TITLE: "What to auto-capture"
+
+# 手順 1: 自動撮影をオン → 英語の状態行
+- assertVisible:
+    id: auto-capture-switch
+    checked: false
+    enabled: true
+- tapOn:
+    id: auto-capture-switch
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-status
+      text: "Auto-capture: (getting ready…|waiting for a target)"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-status
+      text: "Auto-capture: waiting for a target"
+    timeout: 30000
+
+# 手順 2: 手動で撮影 → 英語のメッセージ
+- runFlow:
+    file: ../subflows/lang-shoot.yaml
+    env:
+      SAVED_RE: "Saved \\(classified and sent next time\\): SNAP_\\d\\d\\d\\d\\d\\d\\d\\d_\\d\\d\\d\\d\\d\\d(_\\d+)?\\.jpg"
+- takeScreenshot: ST-LANG-015_EN
+
+# 手順 3: 日本語にしてカメラへ戻る → 日本語の状態行。スイッチはオンのまま
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow:
+    file: ../subflows/lang-choose.yaml
+    env:
+      OPTION: ja
+- tapOn:
+    id: tab-camera
+- runFlow:
+    file: ../subflows/lang-wait-camera-preview.yaml
+    env:
+      SHUTTER: "撮影"
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-status
+      text: "自動撮影: 対象が写るのを待っています"
+    timeout: 30000
+- assertVisible:
+    id: auto-capture-switch
+    checked: true
+- assertNotVisible: "Auto-capture: .*"
+
+# 手順 4: 手動で撮影 → 日本語のメッセージ
+- runFlow:
+    file: ../subflows/lang-shoot.yaml
+    env:
+      SAVED_RE: "保存しました（次回の処理で分類・送信します）: SNAP_\\d\\d\\d\\d\\d\\d\\d\\d_\\d\\d\\d\\d\\d\\d(_\\d+)?\\.jpg"
+- takeScreenshot: ST-LANG-015_END

@@ -24,6 +24,8 @@ export const snapSort = {
   getAutoCaptureSettings: () => NativeSnapSort.getAutoCaptureSettings(),
   saveAutoCaptureSettings: (input: Parameters<typeof NativeSnapSort.saveAutoCaptureSettings>[0]) =>
     NativeSnapSort.saveAutoCaptureSettings(input),
+  getLanguageSettings: () => NativeSnapSort.getLanguageSettings(),
+  saveLanguage: (language: string) => NativeSnapSort.saveLanguage(language),
   startBatch: () => NativeSnapSort.startBatch(),
   cancelBatch: () => NativeSnapSort.cancelBatch(),
   getBatchStatus: () => NativeSnapSort.getBatchStatus(),

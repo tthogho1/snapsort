@@ -8,8 +8,7 @@ tags:
 # 後始末: snap-files.sh expect 0（auto-run-case.sh が実行）。
 # キーボードが出ている間は「決定」「キャンセル」「n 件選択」が隠れる。画面を閉じる前に hideKeyboard で閉じる
 # （キーボードが出ているときだけ使う。出ていないと「戻る」になりキャンセル扱いになる）。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/setup-camera.yaml
 - tapOn:
     id: tab-camera

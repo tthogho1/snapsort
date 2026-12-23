@@ -5,8 +5,7 @@ tags:
   - settings
 ---
 # 事前準備: scripts/prepare-case.sh ST-SET-006。写真は不要。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/wait-ready.yaml
 - runFlow: ../subflows/goto-settings.yaml
 
@@ -59,6 +58,9 @@ tags:
     env:
       FIELD_ID: input-pool
       MESSAGE: "入力してください"
+
+# 入力後のキーボードがタブバーを覆うので、閉じてからホームへ
+- runFlow: ../subflows/close-keyboard.yaml
 
 # ホーム画面では設定不足の案内がそのまま
 - runFlow: ../subflows/goto-home.yaml

@@ -1,0 +1,62 @@
+appId: com.snapsort
+name: ST-LANG-003 English device, first launch - the Camera screen and the target picker are in English
+tags:
+  - system
+  - ui-language
+  - camera
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-003（APP_LOCALE=en-US。写真は空）。カメラの権限は許可済み（Maestro 既定）。
+# 設定済みの準備は setup-camera.yaml（対象フォルダの選択のみ。S3 の値は撮影に不要なので入れない）。
+- launchApp
+- runFlow: ../subflows/setup-camera.yaml
+
+# 手順 1-2: カメラのコントロール
+- tapOn:
+    id: tab-camera
+- runFlow:
+    file: ../subflows/lang-wait-camera-preview.yaml
+    env:
+      SHUTTER: "Take photo"
+- assertVisible: "Auto-capture"
+- assertVisible:
+    id: auto-capture-switch
+- assertVisible:
+    id: auto-capture-pick
+    text: "Choose targets"
+- assertVisible:
+    id: auto-capture-labels
+    text: "Choose what to auto-capture"
+- runFlow: ../subflows/lang-assert-no-japanese.yaml
+
+# 手順 3: 対象の選択画面
+- runFlow:
+    file: ../subflows/lang-open-picker.yaml
+    env:
+      TITLE: "What to auto-capture"
+- assertVisible: "Filter \\(e\\.g\\. dog\\)"
+- assertVisible:
+    id: label-count
+    text: "0 selected"
+- assertVisible:
+    id: label-cancel
+    text: "Cancel"
+- assertVisible:
+    id: label-done
+    text: "Done"
+# 物体名は従来どおり（先頭の person が見える）
+- assertVisible:
+    id: label-option-person
+- runFlow: ../subflows/lang-assert-no-japanese.yaml
+- takeScreenshot: ST-LANG-003_PICKER
+
+# 手順 4: キャンセル
+- tapOn:
+    id: label-cancel
+- extendedWaitUntil:
+    notVisible:
+      id: label-filter
+    timeout: 10000
+- assertVisible:
+    id: camera-screen
+- runFlow: ../subflows/lang-assert-no-japanese.yaml
+- takeScreenshot: ST-LANG-003_END

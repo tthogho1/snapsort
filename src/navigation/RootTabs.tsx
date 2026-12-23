@@ -1,7 +1,8 @@
-/** Bottom tabs ホーム / カメラ / 設定 (basic-design 2-1, detailed-design 7-1). Home is first. */
+/** Bottom tabs Home / Camera / Settings (basic-design 2-1, detailed-design 7-1). Home is first. */
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { StyleSheet, Text } from 'react-native';
 import { colors } from '../components/theme';
+import { useI18n } from '../i18n/useI18n';
 import { CameraScreen } from '../screens/CameraScreen';
 import { HomeScreen } from '../screens/HomeScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
@@ -20,6 +21,7 @@ const icon = (glyph: string) =>
   };
 
 export function RootTabs() {
+  const { t } = useI18n();
   return (
     <Tab.Navigator
       initialRouteName="Home"
@@ -31,17 +33,17 @@ export function RootTabs() {
       <Tab.Screen
         name="Home"
         component={HomeScreen}
-        options={{ title: 'snapsort', tabBarLabel: 'ホーム', tabBarIcon: icon('⌂'), tabBarButtonTestID: 'tab-home' }}
+        options={{ title: 'snapsort', tabBarLabel: t.tabs.home, tabBarIcon: icon('⌂'), tabBarButtonTestID: 'tab-home' }}
       />
       <Tab.Screen
         name="Camera"
         component={CameraScreen}
-        options={{ title: 'カメラ', tabBarLabel: 'カメラ', tabBarIcon: icon('◉'), tabBarButtonTestID: 'tab-camera' }}
+        options={{ title: t.tabs.camera, tabBarLabel: t.tabs.camera, tabBarIcon: icon('◉'), tabBarButtonTestID: 'tab-camera' }}
       />
       <Tab.Screen
         name="Settings"
         component={SettingsScreen}
-        options={{ title: '設定', tabBarLabel: '設定', tabBarIcon: icon('⚙'), tabBarButtonTestID: 'tab-settings' }}
+        options={{ title: t.tabs.settings, tabBarLabel: t.tabs.settings, tabBarIcon: icon('⚙'), tabBarButtonTestID: 'tab-settings' }}
       />
     </Tab.Navigator>
   );

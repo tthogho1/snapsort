@@ -1,6 +1,7 @@
 import Slider from '@react-native-community/slider';
 import { StyleSheet, Text, View } from 'react-native';
 import { THRESHOLD_MAX, THRESHOLD_MIN, THRESHOLD_STEP } from '../constants';
+import { useI18n } from '../i18n/useI18n';
 import { colors, space } from './theme';
 
 type Props = {
@@ -15,17 +16,18 @@ export const snapThreshold = (v: number) => Math.round(v / THRESHOLD_STEP) * THR
 
 /** Confidence threshold 0.10–0.95 in 0.05 steps (F-09). */
 export function ThresholdSlider({ value, onChange, error, disabled = false }: Props) {
+  const { t } = useI18n();
   return (
     <View style={styles.field}>
       <View style={styles.row}>
-        <Text style={styles.label}>信頼度しきい値</Text>
+        <Text style={styles.label}>{t.settings.threshold}</Text>
         <Text style={styles.value} testID="threshold-value">
           {value.toFixed(2)}
         </Text>
       </View>
       <Slider
         testID="threshold-slider"
-        accessibilityLabel="信頼度しきい値"
+        accessibilityLabel={t.settings.threshold}
         minimumValue={THRESHOLD_MIN}
         maximumValue={THRESHOLD_MAX}
         step={THRESHOLD_STEP}
@@ -36,7 +38,7 @@ export function ThresholdSlider({ value, onChange, error, disabled = false }: Pr
         maximumTrackTintColor={colors.border}
         thumbTintColor={colors.primary}
       />
-      <Text style={styles.hint}>この値より信頼度が低い検出だけのときは unknown に分類します</Text>
+      <Text style={styles.hint}>{t.settings.thresholdHint}</Text>
       {error ? (
         <Text style={styles.error} testID="threshold-error">
           {error}

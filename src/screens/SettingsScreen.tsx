@@ -3,7 +3,7 @@
  * confidence threshold, connection test, save, model information.
  */
 import { useEffect, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button } from '../components/Button';
 import { FieldInput } from '../components/FieldInput';
 import { ThresholdSlider } from '../components/ThresholdSlider';
@@ -13,7 +13,9 @@ import { LICENSE_NAME, SOURCE_CODE_URL, THRESHOLD_DEFAULT } from '../constants';
 import { useBatch } from '../hooks/useBatch';
 import { useSettings } from '../hooks/useSettings';
 import { useToast } from '../hooks/useToast';
-import { MSG, fieldErrorMessage } from '../messages';
+import { LANGUAGE_NAMES, LANGUAGE_SETTINGS, type LanguageSetting } from '../i18n';
+import { useI18n } from '../i18n/useI18n';
+import { fieldErrorMessage } from '../messages';
 import { snapSort } from '../native/snapSort';
 import type { ModelInfo, Settings, SettingsField } from '../types';
 
@@ -38,11 +40,20 @@ export function SettingsScreen() {
   const { isRunning } = useBatch();
   const [form, setForm] = useState<Form>(toForm(null));
   const [dirty, setDirty] = useState(false);
-  const [errors, setErrors] = useState<Partial<Record<SettingsField, string>>>(
+  // Validation codes, not text: the text is looked up in the language shown, so it follows a
+  // language change (O-06).
+  const [errorCodes, setErrors] = useState<Partial<Record<SettingsField, string>>>(
     {},
   );
   const [busy, setBusy] = useState<'save' | 'test' | 'pick' | null>(null);
   const { toast, notify, showError, hide: hideToast } = useToast();
+  const { t, setting: language, deviceLanguage, setLanguage } = useI18n();
+  const errors: Partial<Record<SettingsField, string>> = {};
+  for (const [field, code] of Object.entries(errorCodes)) {
+    if (code) {
+      errors[field as SettingsField] = fieldErrorMessage(t, code);
+    }
+  }
   const [model, setModel] = useState<ModelInfo | null>(null);
 
 
@@ -77,18 +88,25 @@ export function SettingsScreen() {
     }
   };
 
+  // Applied at once, apart from the form's Save: it changes only how the app is shown (O-06).
+  const onLanguage = async (next: LanguageSetting) => {
+    if (next !== language && !(await setLanguage(next))) {
+      notify(t.MSG_035, 'error');
+    }
+  };
+
   const onSave = async () => {
     setBusy('save');
     try {
       const result = await save({ ...form });
       const next: Partial<Record<SettingsField, string>> = {};
       for (const err of result.errors) {
-        next[err.field as SettingsField] = fieldErrorMessage(err.code);
+        next[err.field as SettingsField] = err.code;
       }
       setErrors(next);
       if (result.ok) {
         setDirty(false);
-        notify(MSG.MSG_030, 'info');
+        notify(t.MSG_030, 'info');
       }
     } catch (e) {
       showError(e);
@@ -101,7 +119,7 @@ export function SettingsScreen() {
     setBusy('test');
     try {
       const r = await testConnection();
-      notify(r.ok ? MSG.MSG_032 : MSG.MSG_033, r.ok ? 'info' : 'error');
+      notify(r.ok ? t.MSG_032 : t.MSG_033, r.ok ? 'info' : 'error');
     } catch (e) {
       showError(e);
     } finally {
@@ -119,12 +137,12 @@ export function SettingsScreen() {
         keyboardShouldPersistTaps="handled"
         testID="settings-screen"
       >
-        <Section title="対象フォルダ">
+        <Section title={t.settings.folderSection}>
           <Text style={styles.folderName} testID="folder-name">
-            {settings?.targetFolderName ?? '未設定'}
+            {settings?.targetFolderName ?? t.common.notSet}
           </Text>
           <Button
-            title={busy === 'pick' ? '選択しています…' : 'フォルダを選択'}
+            title={busy === 'pick' ? t.settings.picking : t.settings.pickFolder}
             variant="secondary"
             disabled={busy !== null || isRunning}
             onPress={onPickFolder}
@@ -137,9 +155,9 @@ export function SettingsScreen() {
           ) : null}
         </Section>
 
-        <Section title="S3 の送信先">
+        <Section title={t.settings.s3Section}>
           <FieldInput
-            label="AWS リージョン"
+            label={t.settings.region}
             value={form.awsRegion}
             onChangeText={v => edit('awsRegion', v)}
             placeholder="ap-northeast-1"
@@ -147,7 +165,7 @@ export function SettingsScreen() {
             testID="input-region"
           />
           <FieldInput
-            label="バケット名"
+            label={t.settings.bucket}
             value={form.bucket}
             onChangeText={v => edit('bucket', v)}
             placeholder="snapsort-photos"
@@ -155,7 +173,7 @@ export function SettingsScreen() {
             testID="input-bucket"
           />
           <FieldInput
-            label="ベースフォルダ"
+            label={t.settings.prefix}
             value={form.basePrefix}
             onChangeText={v => edit('basePrefix', v)}
             placeholder="snapsort"
@@ -163,7 +181,7 @@ export function SettingsScreen() {
             testID="input-prefix"
           />
           <FieldInput
-            label="Cognito ID プール ID"
+            label={t.settings.pool}
             value={form.identityPoolId}
             onChangeText={v => edit('identityPoolId', v)}
             placeholder="ap-northeast-1:xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
@@ -172,7 +190,7 @@ export function SettingsScreen() {
           />
         </Section>
 
-        <Section title="分類">
+        <Section title={t.settings.classifySection}>
           <ThresholdSlider
             value={form.confidenceThreshold}
             onChange={v => edit('confidenceThreshold', v)}
@@ -183,17 +201,17 @@ export function SettingsScreen() {
         <View style={styles.actions}>
           {isRunning ? (
             <Text style={styles.note} testID="save-blocked">
-              {MSG.MSG_031}
+              {t.MSG_031}
             </Text>
           ) : null}
           <Button
-            title={busy === 'save' ? '保存しています…' : '保存'}
+            title={busy === 'save' ? t.common.saving : t.settings.save}
             disabled={busy !== null || isRunning}
             onPress={onSave}
             testID="save-button"
           />
           <Button
-            title={busy === 'test' ? '確認しています…' : '接続テスト'}
+            title={busy === 'test' ? t.settings.testing : t.settings.test}
             variant="secondary"
             disabled={busy !== null || dirty || !savedS3}
             onPress={onTest}
@@ -201,18 +219,39 @@ export function SettingsScreen() {
           />
           {dirty || !savedS3 ? (
             <Text style={styles.note}>
-              接続テストは、保存した設定で行います
+              {t.settings.testNote}
             </Text>
           ) : null}
         </View>
 
-        <Section title="モデル情報">
+        <Section title={t.settings.languageSection}>
+          <View style={styles.languages} accessibilityRole="radiogroup">
+            {LANGUAGE_SETTINGS.map(option => (
+              <Pressable
+                key={option}
+                style={[styles.language, option === language && styles.languageOn]}
+                onPress={() => {
+                  onLanguage(option); // never rejects; not returned, so a tap does not wait for the save
+                }}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: option === language }}
+                testID={`language-${option}`}
+              >
+                <Text style={[styles.languageText, option === language && styles.languageTextOn]}>
+                  {option === 'auto' ? t.settings.languageAuto(LANGUAGE_NAMES[deviceLanguage]) : LANGUAGE_NAMES[option]}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </Section>
+
+        <Section title={t.settings.modelSection}>
           <Text style={styles.info} testID="model-info">
             {model
-              ? `${model.name}@${model.version}（${model.numClasses} クラス）`
+              ? t.settings.model(model.name, model.version, model.numClasses)
               : '—'}
           </Text>
-          <Text style={styles.info}>ライセンス: {LICENSE_NAME}</Text>
+          <Text style={styles.info}>{t.settings.license(LICENSE_NAME)}</Text>
           <Text
             style={styles.link}
             accessibilityRole="link"
@@ -269,4 +308,15 @@ const styles = StyleSheet.create({
     color: colors.primary,
     textDecorationLine: 'underline',
   },
+  languages: { gap: space.s },
+  language: {
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingVertical: space.m,
+    paddingHorizontal: space.l,
+  },
+  languageOn: { borderColor: colors.primary, borderWidth: 2 },
+  languageText: { fontSize: 15, color: colors.text },
+  languageTextOn: { color: colors.primary, fontWeight: '700' },
 });

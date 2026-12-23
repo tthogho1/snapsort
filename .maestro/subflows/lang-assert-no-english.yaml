@@ -1,0 +1,4 @@
+appId: com.snapsort
+---
+# O-06: 日本語の画面に英語の文言（言語名 English・物体名・S3 などの固有名は除く）が残っていないことを確認する。
+- assertNotVisible: "Home|Camera|Settings|Start processing|Target folder|Not set|Take photo|Auto-capture.*|Choose targets|Language|Save|Choose folder|Test connection|Cancel|Done|What to auto-capture|Open Settings|Allow camera|Set the target folder.*"

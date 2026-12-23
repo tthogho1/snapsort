@@ -1,0 +1,60 @@
+appId: com.snapsort
+name: ST-LANG-018 Choosing the language several times in a row ends on the last choice, and that choice is kept
+tags:
+  - system
+  - ui-language
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-018（APP_LOCALE=en-US。写真は空）。
+- runFlow: ../subflows/launch-clean.yaml
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 10000
+
+# 手順 2: 日本語・English・日本語・English を続けて押し、最後に日本語（間に待ちを入れない）
+# 言語の欄は保存ボタンの下にあるので、押す前にスクロールして出しておく（押している間はスクロールしない）
+- runFlow: ../subflows/lang-show-language.yaml
+- tapOn:
+    id: language-ja
+- tapOn:
+    id: language-en
+- tapOn:
+    id: language-ja
+- tapOn:
+    id: language-en
+- tapOn:
+    id: language-ja
+
+# 手順 3: 落ち着いた後も日本語・日本語が選択のまま（勝手に戻らない）。エラーは出ない
+- extendedWaitUntil:
+    visible:
+      id: language-ja
+      checked: true
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 3000
+- assertVisible: "表示言語"
+- assertVisible:
+    id: language-ja
+    checked: true
+- assertNotVisible:
+    id: language-en
+    checked: true
+- assertNotVisible: "表示言語を保存できませんでした"
+- takeScreenshot: ST-LANG-018_SETTLED
+
+# 手順 4: 開き直しても日本語
+- runFlow: ../subflows/lang-restart.yaml
+- assertVisible: "ホーム"
+- assertVisible:
+    id: start-button
+    text: "処理を開始"
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow: ../subflows/lang-show-language.yaml
+- assertVisible:
+    id: language-ja
+    checked: true
+- assertNotVisible: "表示言語を保存できませんでした"
+- takeScreenshot: ST-LANG-018_END

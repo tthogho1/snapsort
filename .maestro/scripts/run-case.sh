@@ -10,6 +10,11 @@
 #   BAD_POOL_ID  未設定なら "<REGION>:00000000-0000-0000-0000-000000000000"（形式は正しく実在しない ID）
 #   STORAGE_ROOT 任意。フォルダ選択画面の内部ストレージのルート名（正規表現）。AVD の系統で変わる場合に指定
 #   ANDROID_SERIAL 既定 emulator-5554
+#   APP_LOCALE   既定 ja-JP。アプリの表示言語（set-app-locale.sh）。O-06 の英語のケースは en-US
+# 各フローの直前に reset-app.sh <locale> が「adb shell pm clear com.snapsort → set-app-locale.sh」を行う。
+#   フローの launchApp は clearState を使わない（clearState は pm clear でアプリ単位の言語まで消すため）。
+# ST-LANG-*（O-06 表示言語）: ケースごとの言語・写真セットは lang-run-case.sh（先頭の説明を参照）が決める。
+#   run-case.sh ST-LANG-006 は lang-run-case.sh ST-LANG-006 と同じ（このときの APP_LOCALE は上書き指定になる）。
 # 出力: .maestro/reports/<ケースID>.xml（JUnit）、.maestro/evidence/<ケースID>/（スクリーンショット・ログ）
 set -euo pipefail
 
@@ -33,10 +38,19 @@ env_args=(-e "REGION=$REGION" -e "BUCKET=$BUCKET" -e "BASE_PREFIX=$BASE_PREFIX"
 mkdir -p .maestro/reports
 status=0
 for id in "$@"; do
+  # O-06 の表示言語のケースはケースごとに言語（APP_LOCALE）が違うため、lang-run-case.sh に任せる
+  case "$id" in
+    ST-LANG-*)
+      export REGION BUCKET BASE_PREFIX POOL_ID BAD_POOL_ID
+      "$here/lang-run-case.sh" "$id" || status=1
+      continue ;;
+  esac
   flow=".maestro/flows/$id.yaml"
   [ -f "$flow" ] || { echo "no such flow: $flow" >&2; status=1; continue; }
   "$here/prepare-case.sh" "$id"
   mkdir -p ".maestro/evidence/$id"
+  # アプリのデータ消去（pm clear）→ 表示言語の固定の順（フローの launchApp は clearState を持たない）
+  bash "$here/reset-app.sh" "${APP_LOCALE:-ja-JP}"
   maestro --device "$ANDROID_SERIAL" test "$flow" "${env_args[@]}" \
     --format junit --output ".maestro/reports/$id.xml" \
     --test-output-dir ".maestro/evidence/$id" || status=1

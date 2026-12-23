@@ -1,0 +1,29 @@
+appId: com.snapsort
+name: ST-LANG-001 English device, first launch - tabs and Home are all in English
+tags:
+  - system
+  - ui-language
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-001（APP_LOCALE=en-US。写真は空）。
+# 制約: 「日本語で表示してから英語に切り替わる、ことがない」ことは Maestro では見えない（起動直後の 1 コマを捉えられない）。
+#   ここでは、起動後に出た画面が最初から英語で、日本語が一切ないことで代える。
+- runFlow: ../subflows/launch-clean.yaml
+
+# 手順 2: タブとホーム
+- assertVisible: "Home"
+- assertVisible: "Camera"
+- assertVisible: "Settings"
+- assertVisible:
+    id: setup-banner
+- assertVisible: "Set the target folder and the S3 settings"
+- assertVisible: "Target folder"
+- assertVisible:
+    id: home-folder-name
+    text: "Not set"
+- assertVisible:
+    id: start-button
+    text: "Start processing"
+
+# 手順 3: 日本語がない
+- runFlow: ../subflows/lang-assert-no-japanese.yaml
+- takeScreenshot: ST-LANG-001_END

@@ -1,0 +1,22 @@
+appId: com.snapsort
+---
+# O-06: 設定画面を下へ読み進め、TEXT（正規表現。括弧などは \\ でエスケープして渡す）が見えることを確認する。
+# 上から下の順に呼ぶこと（下方向にだけ探す）。
+# scrollUntilVisible の中央からのスワイプは入力欄に当たって画面を動かさないことがあるため、
+# scroll-to.yaml と同じく右端（95%）からのスワイプで先に動かし、そのあと scrollUntilVisible で中央に寄せる。
+- repeat:
+    while:
+      notVisible:
+        text: ${TEXT}
+    times: 12
+    commands:
+      - swipe:
+          start: 95%, 80%
+          end: 95%, 30%
+- scrollUntilVisible:
+    element:
+      text: ${TEXT}
+    direction: DOWN
+    timeout: 20000
+    centerElement: true
+- assertVisible: ${TEXT}

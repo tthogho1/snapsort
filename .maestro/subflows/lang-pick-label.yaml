@@ -1,0 +1,26 @@
+appId: com.snapsort
+---
+# auto-pick-label.yaml の言語指定版。カメラ画面で自動撮影の対象に LABEL を 1 つ追加して決定する。
+# 入力: LABEL（例 cat）、TITLE（ラベル選択画面の題。What to auto-capture / 自動撮影する対象）。
+- runFlow:
+    file: lang-open-picker.yaml
+    env:
+      TITLE: ${TITLE}
+- runFlow:
+    file: auto-toggle-label.yaml
+    env:
+      LABEL: ${LABEL}
+- assertVisible:
+    id: label-option-${LABEL}
+    checked: true
+- tapOn:
+    id: label-done
+- extendedWaitUntil:
+    notVisible:
+      id: label-filter
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: auto-capture-labels
+      text: ".*${LABEL}.*"
+    timeout: 10000

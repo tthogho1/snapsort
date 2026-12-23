@@ -6,8 +6,7 @@ tags:
 ---
 # 事前準備: scripts/prepare-case.sh ST-SET-017（Pictures/snapsort-test を作る）。
 # 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/wait-ready.yaml
 - runFlow:
     file: ../subflows/configure-valid.yaml
@@ -22,7 +21,8 @@ tags:
       FIELD_ID: input-prefix
       VALUE: ${BASE_PREFIX}-x
 
-# 手順 2: ホーム → 設定
+# 手順 2: ホーム → 設定（入力後のキーボードがタブバーを覆うので先に閉じる）
+- runFlow: ../subflows/close-keyboard.yaml
 - runFlow: ../subflows/goto-home.yaml
 - runFlow: ../subflows/goto-settings.yaml
 
@@ -49,6 +49,7 @@ tags:
     env:
       FIELD_ID: input-prefix
       VALUE: ${BASE_PREFIX}
+- runFlow: ../subflows/close-keyboard.yaml
 - runFlow: ../subflows/tap-save.yaml
 - extendedWaitUntil:
     visible: "設定を保存しました"

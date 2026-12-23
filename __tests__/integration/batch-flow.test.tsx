@@ -7,7 +7,7 @@ import { act, render, screen, waitFor } from '@testing-library/react-native';
 import { DeviceEventEmitter, PermissionsAndroid } from 'react-native';
 import App from '../../src/App';
 import { colors } from '../../src/components/theme';
-import { MSG } from '../../src/messages';
+import { ja as MSG } from '../../src/i18n';
 import NativeSnapSort from '../../src/specs/NativeSnapSort';
 import { isDisabled, press, setPlatform, settled } from '../../src/test/flowHelpers';
 import {

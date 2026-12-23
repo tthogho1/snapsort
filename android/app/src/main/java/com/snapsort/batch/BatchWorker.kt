@@ -5,6 +5,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkInfo
 import androidx.work.WorkerParameters
+import com.snapsort.common.AppLanguage
 import com.snapsort.common.ServiceLocator
 
 /**
@@ -19,7 +20,17 @@ class BatchWorker(
     private val notifications = BatchNotifications(applicationContext)
     private val logger = ServiceLocator.logger.forRun(id.toString())
 
-    override suspend fun getForegroundInfo(): ForegroundInfo = notifications.foregroundInfo(0, 0)
+    override suspend fun getForegroundInfo(): ForegroundInfo = notifications.foregroundInfo(0, 0, language())
+
+    /** Read once per run: a change made during the run shows from the next run. */
+    private var language: AppLanguage? = null
+
+    /** The UI language the notification is shown in (O-06). */
+    private suspend fun language(): AppLanguage =
+        language ?: ServiceLocator.settings
+            .currentLanguage()
+            .resolve(AppLanguage.device(applicationContext))
+            .also { language = it }
 
     override suspend fun doWork(): Result {
         showForeground(0, 0)
@@ -50,7 +61,7 @@ class BatchWorker(
         total: Int,
     ) {
         try {
-            setForeground(notifications.foregroundInfo(processed, total))
+            setForeground(notifications.foregroundInfo(processed, total, language()))
         } catch (e: IllegalStateException) {
             logger.w("cannot show the progress notification: ${e.message}")
         }

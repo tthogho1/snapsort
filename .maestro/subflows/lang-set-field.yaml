@@ -1,0 +1,50 @@
+appId: com.snapsort
+---
+# set-field.yaml の ST-LANG 用（レイアウトが動いても別の欄へ入力しない版）。入力: FIELD_ID, VALUE。
+# 入力欄の下のエラー文言が出たり消えたりすると、scroll-to のあと tapOn までの間にレイアウトがずれ、
+# 別の欄（例: input-pool を狙って input-prefix）が押されて値が入ってしまう（ST-LANG-011 手順 6）。
+# そこで「スクロール → タップ → その欄にフォーカスがある → 入力 → キーボードを閉じる → 入力値が VALUE のとおり」を
+# ひとまとまりにして、違えば最初からやり直す（最大 3 回）。
+# - inputText のあとソフトキーボードが出たままだと次の欄（input-pool など）を覆い、フォーカス確認の
+#   やり直しでも届かない。入力のたびに hideKeyboard で閉じ、次の欄へは scroll-to でスクロールし直す。
+# - Gboard の自動修正が入力を書き換えること（"snapsort" が "snap sort of a new" になった）がある。
+#   端末側で止める手順は scripts/lang-run-case.sh の disable_autocorrect を参照。それでも書き換わったときは、
+#   最後の assertVisible（入力値が VALUE と一致）で落ちて、やり直しに回る。期待値は緩めない。
+- retry:
+    maxRetries: 3
+    commands:
+      - runFlow:
+          file: scroll-to.yaml
+          env:
+            TARGET_ID: ${FIELD_ID}
+      # Gboard の初回ダイアログ「Try out your stylus」が入力欄を覆うことがある。出ていれば Cancel で閉じる
+      - runFlow:
+          when:
+            visible: "Try out your stylus.*"
+          commands:
+            - tapOn: "Cancel"
+      - tapOn:
+          id: ${FIELD_ID}
+      - runFlow:
+          when:
+            visible: "Try out your stylus.*"
+          commands:
+            - tapOn: "Cancel"
+            - tapOn:
+                id: ${FIELD_ID}
+      - assertVisible:
+          id: ${FIELD_ID}
+          focused: true
+      - eraseText: 100
+      - inputText: ${VALUE}
+      # キーボードを閉じる: hideKeyboard はこのエミュレータで閉じなかったため、
+      # threshold-value を 1 回押す（close-keyboard.yaml と同じ手順）
+      - runFlow: close-keyboard.yaml
+      # 閉じたあとレイアウトがずれても同じ欄を探せるよう、確認の前にもう一度スクロールする
+      - runFlow:
+          file: scroll-to.yaml
+          env:
+            TARGET_ID: ${FIELD_ID}
+      - assertVisible:
+          id: ${FIELD_ID}
+          text: ${VALUE}

@@ -1,0 +1,54 @@
+appId: com.snapsort
+name: ST-LANG-010 The option names Japanese and English look the same in both languages
+tags:
+  - system
+  - ui-language
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-010（APP_LOCALE=en-US。写真は空）。
+- runFlow: ../subflows/launch-clean.yaml
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 10000
+
+# 手順 1: 英語の画面（Auto）。言語の欄は保存ボタンの下にあるのでスクロールして出す
+- runFlow: ../subflows/lang-show-language.yaml
+- assertVisible:
+    id: language-ja
+    text: "日本語"
+- assertVisible:
+    id: language-en
+    text: "English"
+- assertNotVisible: "Japanese|英語|Japanese \\(.*\\)"
+
+# 手順 2: 「日本語」を選んだ後
+- runFlow:
+    file: ../subflows/lang-choose.yaml
+    env:
+      OPTION: ja
+- assertVisible: "表示言語"
+- assertVisible:
+    id: language-ja
+    text: "日本語"
+- assertVisible:
+    id: language-en
+    text: "English"
+- assertNotVisible: "Japanese|英語"
+- takeScreenshot: ST-LANG-010_JA
+
+# 手順 3: 「English」を選んだ後
+- runFlow:
+    file: ../subflows/lang-choose.yaml
+    env:
+      OPTION: en
+- assertVisible: "Language"
+- assertVisible:
+    id: language-ja
+    text: "日本語"
+- assertVisible:
+    id: language-en
+    text: "English"
+- assertNotVisible: "Japanese|英語"
+- takeScreenshot: ST-LANG-010_END

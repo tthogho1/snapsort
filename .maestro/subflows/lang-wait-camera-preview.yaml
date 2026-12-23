@@ -1,0 +1,19 @@
+appId: com.snapsort
+---
+# wait-camera-preview.yaml の言語指定版（元は撮影ボタンの文言が「撮影」固定）。入力: SHUTTER（Take photo / 撮影）。
+- extendedWaitUntil:
+    visible:
+      id: camera-preview
+    timeout: 15000
+- extendedWaitUntil:
+    visible:
+      id: shutter-button
+      enabled: true
+    timeout: 15000
+- assertVisible:
+    id: shutter-button
+    text: ${SHUTTER}
+- assertNotVisible:
+    id: camera-folder-banner
+- assertNotVisible:
+    id: camera-permission

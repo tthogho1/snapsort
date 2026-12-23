@@ -14,8 +14,7 @@ tags:
 #    押下自体が成立せず（撮影してしまわない）、撮影枚数が増えて仕様違反になることを避ける
 #  - 1 回目の押下は必須、2・3 回目は準備が間に合って終わった場合を許す（optional: true は押下の成立だけ。
 #    「押せない」ことの確認は、前後の assert とファイル数の確認で行う）
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/setup-camera.yaml
 
 # 手順 1: カメラタブを開いた直後。ボタンはグレー表示（押せない）

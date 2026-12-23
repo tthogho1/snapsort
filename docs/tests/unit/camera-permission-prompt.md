@@ -115,3 +115,38 @@
 
 - `onRequest` / `onOpenSettings` が一度も呼ばれない
 - 各状態で、上記のボタンの表示が切り替わる（前の状態のボタンが残らない）
+
+
+## 2026-12-21 additions (O-06)
+
+- Feature: UI language (changes/20261221-ui-language)
+- Target: `CameraPermissionPrompt` text from `useI18n()` (`t.MSG_022`, `t.camera.allowCamera`, `t.common.openSettings`)
+- Input: detailed design 7-2 (CameraPermissionPrompt), 5-3 (MSG-022 in both languages)
+- Language of this section: English (user decision 2026-12-21).
+- Policy: same as above (Jest + RNTL, execution method jest). Existing cases run without a provider (Japanese) and do not change. The English case wraps the component in `I18nContext.Provider` with the `en` table.
+
+## UT-CPP-005 English explanation and buttons in an English context
+
+- **ID**: UT-CPP-005
+- **観点**: 条件分岐
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+Both visible states in English; the checking state still shows nothing.
+
+### Preconditions
+
+- Wrapper with the `en` table
+
+### Input
+
+- A: state `denied`. B: state `blocked`. C: state `checking`. Press the button in A and in B
+
+### Expected result
+
+- A: the explanation `The camera is not available. Allow camera access in Settings` and a button `Allow camera`; pressing it calls the request callback once (as UT-CPP-002)
+- B: the same explanation and a button `Open Settings`; pressing it calls the open-settings callback once (as UT-CPP-003)
+- C: nothing is rendered (as UT-CPP-001)
+- No Japanese characters appear in the output of A and B

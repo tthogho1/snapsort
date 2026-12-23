@@ -279,3 +279,110 @@
 ### 期待結果
 
 - `toast.text` が入力と完全に一致する（空文字でも `toast` は `null` にならない）
+
+
+## 2026-12-21 additions (O-06)
+
+- Feature: UI language (changes/20261221-ui-language)
+- Target: `src/hooks/useToast.ts` (`showError` now builds its text from the table of the language shown, read with `useI18n()`)
+- Input: detailed design 7-3 (useToast, useI18n), 5-3 (message list in both languages)
+- Language of this section: English (user decision 2026-12-21).
+
+### Policy of the added cases
+
+- Same as above: `renderHook` + Jest, execution method jest. The language is given with a wrapper `I18nContext.Provider` whose value is `{ lang, t: en | ja, setting, deviceLanguage, setLanguage }` (no native module).
+- Existing cases UT-UT-001 to 011 run without a provider, which means Japanese (see language-provider.md UT-LPV-016), so their Japanese expectations do not change.
+
+## UT-UT-012 showError uses the English table in an English context
+
+- **ID**: UT-UT-012
+- **観点**: 正常値
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+The same codes as UT-UT-006, shown in English.
+
+### Preconditions
+
+- Wrapper with the `en` table
+
+### Input
+
+- `showError` with `E_BATCH_RUNNING` / `E_PICK_FAILED` / `E_NO_ACTIVITY` / `CREDENTIALS_ERROR` / `MODEL_INVALID` (`it.each`)
+
+### Expected result
+
+- All `kind === 'error'`; `text` in order: `Settings cannot be changed while photos are being processed` / `Could not select the folder` / `Could not select the folder` / `Could not connect. Check the region and the identity pool ID` / `Could not load the classification model. Please reinstall the app`
+
+## UT-UT-013 showError falls back to the English MSG-099 for unknown input
+
+- **ID**: UT-UT-013
+- **観点**: NULL/None処理
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+The fallback follows the language as well.
+
+### Preconditions
+
+- Wrapper with the `en` table
+
+### Input
+
+- `{ code: 'UNKNOWN_CODE' }` / `{}` / `new Error('x')` / `null` / `undefined` / `42`
+
+### Expected result
+
+- All `{ text: 'An unexpected error occurred', kind: 'error' }`
+
+## UT-UT-014 showError follows a language change of the context
+
+- **ID**: UT-UT-014
+- **観点**: 状態遷移
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+When the language changes while the screen is shown, the next error is in the new language, and `notify` and `hide` are not recreated.
+
+### Preconditions
+
+- `renderHook` with a wrapper whose context value is taken from a variable, starting with `ja`
+
+### Input
+
+- `showError({ code: 'E_BATCH_RUNNING' })`; change the context to `en` and re-render; `showError({ code: 'E_BATCH_RUNNING' })` again
+
+### Expected result
+
+- First text `処理中は設定を変更できません`; second text `Settings cannot be changed while photos are being processed`
+- `notify` and `hide` are the same function objects before and after the change (`toBe`); `showError` is a new function after the change (it depends on the table)
+- With no language change, `showError` stays the same reference across renders
+
+## UT-UT-015 notify shows text as given, whatever the language
+
+- **ID**: UT-UT-015
+- **観点**: 出力の正確性
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+`notify` does not translate: the caller passes text that is already in the right language.
+
+### Preconditions
+
+- Wrapper with the `en` table, then with `ja`
+
+### Input
+
+- `notify('設定を保存しました')` in the English context; `notify('Settings saved')` in the Japanese context
+
+### Expected result
+
+- `toast.text` equals the input in both cases

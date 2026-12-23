@@ -7,8 +7,7 @@ tags:
 # 事前準備: scripts/prepare-case.sh ST-SET-011（Pictures/snapsort-test を作る）。
 # 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。
 # 手順 4 の間のボタン表示「保存しています…」は保存が速く、読み取りが競合するため自動では確認しない。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/wait-ready.yaml
 - runFlow: ../subflows/goto-settings.yaml
 - runFlow:
@@ -37,7 +36,10 @@ tags:
       FIELD_ID: input-pool
       VALUE: ${POOL_ID}
 
-# 手順 4: 保存 → 「設定を保存しました」、数秒で消える。ボタンは「保存」に戻る。エラーなし
+# 入力後のキーボードがタブバーを覆うので、保存の前に閉じる
+- runFlow: ../subflows/close-keyboard.yaml
+
+# 手順 4: 保存 →「設定を保存しました」、数秒で消える。ボタンは「保存」に戻る。エラーなし
 - runFlow: ../subflows/tap-save.yaml
 - extendedWaitUntil:
     visible: "設定を保存しました"

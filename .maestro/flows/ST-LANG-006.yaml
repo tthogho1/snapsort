@@ -1,0 +1,114 @@
+appId: com.snapsort
+name: ST-LANG-006 Japanese device - choosing English switches every tab at once, without Save or restart
+tags:
+  - system
+  - ui-language
+  - camera
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-006（APP_LOCALE=ja-JP。写真は空）。カメラの権限は許可済み。
+- launchApp
+- runFlow: ../subflows/setup-camera.yaml
+
+# 手順 1: 設定で English を押す
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 10000
+- runFlow:
+    file: ../subflows/lang-choose.yaml
+    env:
+      OPTION: en
+
+# 手順 2: 保存を押さずに同じ画面が英語になっている
+- assertVisible: "Language"
+- assertVisible:
+    id: language-en
+    text: "English"
+    checked: true
+- assertNotVisible: "表示言語"
+# 言語の欄は保存ボタンの下にあるので、先頭の「Target folder」は上へ戻して確認する
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: folder-name
+- assertVisible: "Target folder"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Choose folder"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Save"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Test connection"
+- assertNotVisible: "保存"
+- assertNotVisible: "接続テスト"
+- takeScreenshot: ST-LANG-006_SETTINGS
+
+# 手順 3: ホーム・カメラ
+- tapOn:
+    id: tab-home
+- extendedWaitUntil:
+    visible:
+      id: home-folder-name
+    timeout: 10000
+- assertVisible: "Home"
+- assertVisible: "Camera"
+- assertVisible: "Settings"
+- assertVisible: "Target folder"
+- assertVisible:
+    id: start-button
+    text: "Start processing"
+- runFlow: ../subflows/lang-assert-no-japanese.yaml
+- tapOn:
+    id: tab-camera
+- runFlow:
+    file: ../subflows/lang-wait-camera-preview.yaml
+    env:
+      SHUTTER: "Take photo"
+- assertVisible: "Auto-capture"
+- assertVisible:
+    id: auto-capture-pick
+    text: "Choose targets"
+- runFlow: ../subflows/lang-assert-no-japanese.yaml
+
+# 手順 4: 対象の選択画面
+- runFlow:
+    file: ../subflows/lang-open-picker.yaml
+    env:
+      TITLE: "What to auto-capture"
+- assertVisible:
+    id: label-cancel
+    text: "Cancel"
+- assertVisible:
+    id: label-done
+    text: "Done"
+- runFlow: ../subflows/lang-assert-no-japanese.yaml
+- tapOn:
+    id: label-cancel
+- extendedWaitUntil:
+    notVisible:
+      id: label-filter
+    timeout: 10000
+
+# 手順 5: 設定に戻る。English が選択のまま、「日本語」は日本語表記のまま
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow: ../subflows/lang-show-language.yaml
+- assertVisible:
+    id: language-en
+    text: "English"
+    checked: true
+- assertVisible:
+    id: language-ja
+    text: "日本語"
+    checked: false
+- assertVisible:
+    id: language-auto
+    text: "Auto \\(device: 日本語\\)"
+    checked: false
+- takeScreenshot: ST-LANG-006_END

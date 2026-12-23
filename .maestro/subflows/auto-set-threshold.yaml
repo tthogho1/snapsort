@@ -5,7 +5,7 @@ appId: com.snapsort
 # 呼ぶ側は、アプリを開き直した直後（キーボードなし）に呼ぶ（ST-AUTO-012）。
 # 最初からしきい値 0.10 にする場合は auto-configure-emu.yaml（設定の保存と同時に行う）を使う。
 # 保存は既存の tap-save.yaml（scroll-to で「保存」を画面中央へ出して押す）。
-# 後始末（0.50 に戻す）は、次のフローの launchApp（clearState: true）で初期値に戻るため不要。
+# 後始末（0.50 に戻す）は、次のフローの前に runner が行うデータ消去（reset-app.sh）で初期値に戻るため不要。
 - runFlow: goto-settings.yaml
 - runFlow: auto-slide-threshold.yaml
 - runFlow: tap-save.yaml

@@ -21,10 +21,22 @@ appId: com.snapsort
       visible: "Try out your stylus.*"
     commands:
       - tapOn: "Cancel"
+      # キーボードが開いて画面が動くため、2 回目のタップの前に必ずスクロールし直す
+      - runFlow:
+          file: scroll-to.yaml
+          env:
+            TARGET_ID: ${FIELD_ID}
       - tapOn:
           id: ${FIELD_ID}
 - eraseText: 100
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: ${FIELD_ID}
 - tapOn:
     id: ${FIELD_ID}
 - eraseText: 100
 - inputText: ${VALUE}
+# visible-password の Gboard は高く、開いたままだと次の欄（input-pool 等）へのスクロールを妨げる。
+# threshold-value を 1 回押して閉じる（close-keyboard.yaml: scroll-to → tapOn。hideKeyboard は使わない）。
+- runFlow: close-keyboard.yaml

@@ -7,7 +7,6 @@ tags:
 ---
 # 事前準備: scripts/prepare-case.sh ST-CAM-012。カメラの権限は「未決定」で起動する（permissions: all: unset）。
 - launchApp:
-    clearState: true
     permissions:
       all: unset
 - runFlow: ../subflows/setup-camera.yaml

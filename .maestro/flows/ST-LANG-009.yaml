@@ -1,0 +1,89 @@
+appId: com.snapsort
+name: ST-LANG-009 Choosing Auto goes back to the device language, and its label follows it
+tags:
+  - system
+  - ui-language
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-009 は英語端末（en-US）と日本語端末（ja-JP）で 2 回流す。
+# フローは環境変数 APP_LOCALE（runner が -e で渡す）で分岐する。写真は空。
+- runFlow: ../subflows/launch-clean.yaml
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 10000
+
+# ---- 英語端末: 日本語にしてから Auto へ ----
+- runFlow:
+    when:
+      true: ${typeof APP_LOCALE !== 'undefined' && APP_LOCALE == 'en-US'}
+    commands:
+      - runFlow:
+          file: ../subflows/lang-choose.yaml
+          env:
+            OPTION: ja
+      - assertVisible: "表示言語"
+      - assertVisible:
+          id: language-auto
+          text: "自動（端末の言語: English）"
+      # 手順 2-3: 最初の選択肢を押す。画面が英語に戻り、Auto が選択され、ラベルが英語になる
+      - runFlow:
+          file: ../subflows/lang-choose.yaml
+          env:
+            OPTION: auto
+      - assertVisible: "Language"
+      - assertVisible:
+          id: language-auto
+          text: "Auto \\(device: English\\)"
+          checked: true
+      - takeScreenshot: ST-LANG-009_en-US_AUTO
+      # 手順 4: 開き直しても英語で、Auto が選択のまま
+      - runFlow: ../subflows/lang-restart.yaml
+      - assertVisible: "Home"
+      - assertVisible:
+          id: start-button
+          text: "Start processing"
+      - runFlow: ../subflows/goto-settings.yaml
+      - runFlow: ../subflows/lang-show-language.yaml
+      - assertVisible:
+          id: language-auto
+          text: "Auto \\(device: English\\)"
+          checked: true
+
+# ---- 日本語端末: English にしてから Auto へ ----
+- runFlow:
+    when:
+      true: ${typeof APP_LOCALE !== 'undefined' && APP_LOCALE == 'ja-JP'}
+    commands:
+      - runFlow:
+          file: ../subflows/lang-choose.yaml
+          env:
+            OPTION: en
+      - assertVisible: "Language"
+      - assertVisible:
+          id: language-auto
+          text: "Auto \\(device: 日本語\\)"
+      - runFlow:
+          file: ../subflows/lang-choose.yaml
+          env:
+            OPTION: auto
+      - assertVisible: "表示言語"
+      - assertVisible:
+          id: language-auto
+          text: "自動（端末の言語: 日本語）"
+          checked: true
+      - takeScreenshot: ST-LANG-009_ja-JP_AUTO
+      - runFlow: ../subflows/lang-restart.yaml
+      - assertVisible: "ホーム"
+      - assertVisible:
+          id: start-button
+          text: "処理を開始"
+      - runFlow: ../subflows/goto-settings.yaml
+      - runFlow: ../subflows/lang-show-language.yaml
+      - assertVisible:
+          id: language-auto
+          text: "自動（端末の言語: 日本語）"
+          checked: true
+
+- takeScreenshot: ST-LANG-009_END

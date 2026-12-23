@@ -17,8 +17,10 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableMap
+import com.snapsort.batch.BatchNotifications
 import com.snapsort.batch.BatchScheduler
 import com.snapsort.common.AppException
+import com.snapsort.common.AppLanguage
 import com.snapsort.common.AppLogger
 import com.snapsort.common.Clock
 import com.snapsort.common.ServiceLocator
@@ -36,6 +38,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkConstructor
 import io.mockk.mockkObject
 import io.mockk.mockkStatic
 import io.mockk.slot
@@ -1425,5 +1428,221 @@ class SnapSortModuleTest {
         assertEquals("UT-MOD-060 p2", false to listOf("person", "cat"), enabled2 to labels2)
         verify(exactly = 0) { p1.reject(any<String>(), any<String>(), any<Throwable>()) }
         verify(exactly = 0) { p2.reject(any<String>(), any<String>(), any<Throwable>()) }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // 2026-12-21: UI language (O-06), UT-MOD-061..070
+    // ------------------------------------------------------------------------------------------
+
+    /** The phone language of the module's context: its resources have this single locale. */
+    private fun Env.phone(tag: String) {
+        val base = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val config = android.content.res.Configuration(base.resources.configuration)
+        config.setLocale(java.util.Locale.forLanguageTag(tag))
+        every { ctx.resources } returns base.createConfigurationContext(config).resources
+    }
+
+    /** `renameChannel` of every [BatchNotifications] is a recording stub; the calls are appended to [order]. */
+    private fun recordRename(
+        order: MutableList<String>,
+        failure: Throwable? = null,
+    ) {
+        mockkConstructor(BatchNotifications::class)
+        every { anyConstructed<BatchNotifications>().renameChannel(any()) } answers {
+            order += "rename:${firstArg<AppLanguage>()}"
+            if (failure != null) throw failure
+            Unit
+        }
+    }
+
+    private fun languageEnv(
+        phoneTag: String,
+        order: MutableList<String> = CopyOnWriteArrayList(),
+        renameFailure: Throwable? = null,
+    ): Env {
+        val env = Env()
+        env.phone(phoneTag)
+        coEvery { env.settings.saveLanguage(any()) } coAnswers {
+            order += "save:${firstArg<AppLanguage>()}"
+            Unit
+        }
+        recordRename(order, renameFailure)
+        return env
+    }
+
+    @Test
+    fun `UT-MOD-061 getLanguageSettings resolves the saved setting and the device language`() {
+        val cases =
+            listOf(
+                Triple(AppLanguage.JA, "en", "en"),
+                Triple(AppLanguage.EN, "ja", "ja"),
+                Triple(AppLanguage.AUTO, "ja", "ja"),
+            )
+        for ((saved, phoneTag, expectedDevice) in cases) {
+            val env = languageEnv(phoneTag)
+            coEvery { env.settings.currentLanguage() } returns saved
+            val p = env.promise()
+
+            env.module.getLanguageSettings(p)
+
+            val values = expectResolved(p)
+            assertEquals("UT-MOD-061 $saved language", saved.js, values["language"])
+            assertEquals("UT-MOD-061 $saved deviceLanguage", expectedDevice, values["deviceLanguage"])
+            assertEquals("UT-MOD-061 $saved keys", setOf("language", "deviceLanguage"), values.keys)
+            assertNotEquals("UT-MOD-061 $saved device is not auto", "auto", values["deviceLanguage"])
+            verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+        }
+    }
+
+    @Test
+    fun `UT-MOD-062 getLanguageSettings with nothing saved gives auto`() {
+        val env = languageEnv("fr")
+        coEvery { env.settings.currentLanguage() } returns AppLanguage.AUTO
+        val p = env.promise()
+
+        env.module.getLanguageSettings(p)
+
+        val values = expectResolved(p)
+        assertEquals("UT-MOD-062 language", "auto", values["language"])
+        assertEquals("UT-MOD-062 deviceLanguage", "en", values["deviceLanguage"])
+    }
+
+    @Test
+    fun `UT-MOD-063 getLanguageSettings rejects with E_UNEXPECTED when reading fails`() {
+        val env = languageEnv("en")
+        coEvery { env.settings.currentLanguage() } throws IOException("disk")
+        val p = env.promise()
+
+        env.module.getLanguageSettings(p)
+
+        expectRejected("UT-MOD-063", p, "E_UNEXPECTED")
+        verify(exactly = 0) { p.resolve(any()) }
+    }
+
+    @Test
+    fun `UT-MOD-064 saveLanguage saves a valid value and resolves null`() {
+        for ((input, expected) in listOf("auto" to AppLanguage.AUTO, "ja" to AppLanguage.JA, "en" to AppLanguage.EN)) {
+            val env = languageEnv("en")
+            val p = env.promise()
+
+            env.module.saveLanguage(input, p)
+
+            verify(exactly = 1, timeout = 5000) { p.resolve(null) }
+            coVerify(exactly = 1) { env.settings.saveLanguage(expected) }
+            verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+        }
+    }
+
+    @Test
+    fun `UT-MOD-065 saveLanguage renames the notification channel to the resolved language`() {
+        val cases =
+            listOf(
+                Triple("ja", "auto", AppLanguage.JA),
+                Triple("en", "auto", AppLanguage.EN),
+                Triple("en", "ja", AppLanguage.JA),
+                Triple("ja", "en", AppLanguage.EN),
+            )
+        for ((phoneTag, input, expected) in cases) {
+            val order = CopyOnWriteArrayList<String>()
+            val env = languageEnv(phoneTag, order)
+            val p = env.promise()
+
+            env.module.saveLanguage(input, p)
+
+            verify(exactly = 1, timeout = 5000) { p.resolve(null) }
+            assertEquals(
+                "UT-MOD-065 $phoneTag/$input: save first, then rename",
+                listOf("save:${AppLanguage.fromJs(input)}", "rename:$expected"),
+                order.toList(),
+            )
+        }
+    }
+
+    @Test
+    fun `UT-MOD-066 saveLanguage rejects an invalid value with E_UNEXPECTED and saves nothing`() {
+        for (input in listOf("fr", "JA", "ja-JP", "", " ja")) {
+            val order = CopyOnWriteArrayList<String>()
+            val env = languageEnv("en", order)
+            val p = env.promise()
+
+            env.module.saveLanguage(input, p)
+
+            val (message, _) = expectRejected("UT-MOD-066 '$input'", p, "E_UNEXPECTED")
+            assertTrue("UT-MOD-066 '$input' message mentions the language: $message", message.contains("unknown language"))
+            coVerify(exactly = 0) { env.settings.saveLanguage(any()) }
+            assertEquals("UT-MOD-066 '$input' no rename", emptyList<String>(), order.toList())
+            verify(exactly = 0) { p.resolve(any()) }
+        }
+    }
+
+    @Test
+    fun `UT-MOD-067 saveLanguage still succeeds when the channel rename fails`() {
+        for (failure in listOf<Throwable>(RuntimeException("boom"), SecurityException("boom"))) {
+            val env = languageEnv("en", renameFailure = failure)
+            val p = env.promise()
+
+            env.module.saveLanguage("en", p)
+
+            verify(exactly = 1, timeout = 5000) { p.resolve(null) }
+            coVerify(exactly = 1) { env.settings.saveLanguage(AppLanguage.EN) }
+            val warnings =
+                env.logs.filter {
+                    it.level == AppLogger.Level.WARN && it.message.contains("could not rename the notification channel") && it.message.contains("boom")
+                }
+            assertEquals("UT-MOD-067 ${failure.javaClass.simpleName} warning", 1, warnings.size)
+            verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+        }
+    }
+
+    @Test
+    fun `UT-MOD-068 saveLanguage rejects with E_UNEXPECTED when saving fails`() {
+        val order = CopyOnWriteArrayList<String>()
+        val env = languageEnv("en", order)
+        coEvery { env.settings.saveLanguage(any()) } throws IOException("disk full")
+        val p = env.promise()
+
+        env.module.saveLanguage("ja", p)
+
+        expectRejected("UT-MOD-068", p, "E_UNEXPECTED")
+        assertEquals("UT-MOD-068 no rename", emptyList<String>(), order.toList())
+        verify(exactly = 0) { p.resolve(any()) }
+    }
+
+    @Test
+    fun `UT-MOD-069 the language can be saved while a batch is running`() {
+        val env = languageEnv("en")
+        coEvery { env.scheduler.isActive() } returns true
+        coEvery { env.dao.latest() } returns row(RunState.RUNNING)
+        val p = env.promise()
+
+        env.module.saveLanguage("ja", p)
+
+        verify(exactly = 1, timeout = 5000) { p.resolve(null) }
+        verify(exactly = 0) { p.reject(any<String>(), any<String>(), any<Throwable>()) }
+        coVerify(exactly = 0) { env.scheduler.isActive() }
+        coVerify(exactly = 0) { env.dao.latest() }
+    }
+
+    @Test
+    fun `UT-MOD-070 repeated language calls settle independently`() {
+        val env = languageEnv("en")
+        coEvery { env.settings.currentLanguage() } returns AppLanguage.JA
+        val bad = env.promise()
+        val good = env.promise()
+        val get = env.promise()
+
+        env.module.saveLanguage("fr", bad)
+        expectRejected("UT-MOD-070 first", bad, "E_UNEXPECTED")
+        env.module.saveLanguage("ja", good)
+        verify(exactly = 1, timeout = 5000) { good.resolve(null) }
+        env.module.getLanguageSettings(get)
+        val values = expectResolved(get)
+
+        assertEquals("UT-MOD-070 third language", "ja", values["language"])
+        assertEquals("UT-MOD-070 third device", "en", values["deviceLanguage"])
+        verify(exactly = 0) { bad.resolve(any()) }
+        verify(exactly = 0) { good.reject(any<String>(), any<String>(), any<Throwable>()) }
+        verify(exactly = 0) { get.reject(any<String>(), any<String>(), any<Throwable>()) }
+        coVerify(exactly = 1) { env.settings.saveLanguage(AppLanguage.JA) }
     }
 }

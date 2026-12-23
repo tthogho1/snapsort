@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 import { ProgressPanel } from '../src/components/ProgressPanel';
 import type { BatchStatus } from '../src/types';
+import { hasJapanese, inLanguage } from '../src/test/i18nContext';
 import { status } from '../src/test/mockSnapSort';
 
 const renderPanel = (s: BatchStatus, cancelling = false, onCancel = jest.fn()) =>
@@ -99,6 +100,49 @@ describe('ProgressPanel', () => {
 
     await rerender(<ProgressPanel status={next} onCancel={onCancel} cancelling />);
     expect(screen.getByTestId('cancel-button')).toHaveTextContent('中断しています…');
+  });
+});
+
+describe('ProgressPanel (UI language, O-06)', () => {
+  const RUNNING = status({ state: 'RUNNING', total: 10, processed: 3, uploaded: 2, failed: 1, unknown: 1 });
+  const panel = (s: BatchStatus, cancelling = false) => (
+    <ProgressPanel status={s} onCancel={jest.fn()} cancelling={cancelling} />
+  );
+  const noJapanese = () => expect(hasJapanese(JSON.stringify(screen.toJSON()))).toBe(false);
+
+  it('UT-PRG-009 A: 実行中は英語の進捗文言・ラベル・中断ボタン・件数', async () => {
+    await render(inLanguage('en', panel(RUNNING)));
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('Classifying photos (3 / 10)');
+    expect(screen.getByText('Sent')).toBeOnTheScreen();
+    expect(screen.getByText('Unknown')).toBeOnTheScreen();
+    expect(screen.getByText('Failed')).toBeOnTheScreen();
+    expect(screen.getByTestId('cancel-button')).toHaveTextContent('Stop');
+    expect(screen.getByTestId('count-uploaded')).toHaveTextContent('2');
+    expect(screen.getByTestId('count-unknown')).toHaveTextContent('1');
+    expect(screen.getByTestId('count-failed')).toHaveTextContent('1');
+    noJapanese();
+  });
+
+  it('UT-PRG-009 B: 中断中は「Stopping…」で無効', async () => {
+    await render(inLanguage('en', panel(RUNNING, true)));
+    const button = screen.getByTestId('cancel-button');
+    expect(button).toHaveTextContent('Stopping…');
+    expect(button.props.accessibilityState.disabled).toBe(true);
+    noJapanese();
+  });
+
+  it('UT-PRG-009 C: QUEUED は「Starting…」', async () => {
+    await render(inLanguage('en', panel(status({ state: 'QUEUED' }))));
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('Starting…');
+    noJapanese();
+  });
+
+  it('UT-PRG-009 D: 文脈を ja から en に変えると、再マウントなしで英語になる', async () => {
+    const { rerender } = await render(inLanguage('ja', panel(RUNNING)));
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('写真を分類しています（3 / 10）');
+
+    await rerender(inLanguage('en', panel(RUNNING)));
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('Classifying photos (3 / 10)');
   });
 });
 
