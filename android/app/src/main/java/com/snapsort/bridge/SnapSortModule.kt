@@ -10,8 +10,10 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.module.annotations.ReactModule
+import com.snapsort.batch.BatchNotifications
 import com.snapsort.batch.BatchStatusMapper
 import com.snapsort.common.AppException
+import com.snapsort.common.AppLanguage
 import com.snapsort.common.AppLogger
 import com.snapsort.common.ErrorCode
 import com.snapsort.common.ServiceLocator
@@ -230,6 +232,38 @@ class SnapSortModule(
                 val value = Mappers.autoCaptureInput(input).onlyKnown(modelLabels())
                 sl.settings.saveAutoCapture(value)
                 Mappers.autoCapture(value)
+            }
+        }
+    }
+
+    override fun getLanguageSettings(promise: Promise) {
+        scope.launch {
+            promise.settle {
+                Arguments.createMap().apply {
+                    putString("language", sl.settings.currentLanguage().js)
+                    putString("deviceLanguage", AppLanguage.device(reactApplicationContext).js)
+                }
+            }
+        }
+    }
+
+    override fun saveLanguage(
+        language: String,
+        promise: Promise,
+    ) {
+        scope.launch {
+            promise.settle {
+                val value = requireNotNull(AppLanguage.fromJs(language)) { "unknown language: $language" }
+                sl.settings.saveLanguage(value)
+                // The batch notification follows the language too (its channel name is shown in system
+                // settings). Only cosmetic: the language is saved, so a failure here does not fail the call.
+                try {
+                    BatchNotifications(reactApplicationContext)
+                        .renameChannel(value.resolve(AppLanguage.device(reactApplicationContext)))
+                } catch (e: RuntimeException) {
+                    sl.logger.w("could not rename the notification channel: ${e.message}")
+                }
+                null
             }
         }
     }

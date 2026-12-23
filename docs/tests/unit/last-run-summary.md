@@ -278,3 +278,46 @@
 ### 期待結果
 
 - `console.error` が呼ばれない（`Encountered two children with the same key` などの警告なし）
+
+
+## 2026-12-21 additions (O-06)
+
+- Feature: UI language (changes/20261221-ui-language)
+- Target: `LastRunSummary` text from `useI18n()` (`t.lastRun.heading`, and `runSummary(t, status)`)
+- Input: detailed design 7-2 (LastRunSummary), 5-3 (MSG-004 to 007, 010 to 012 in both languages)
+- Language of this section: English (user decision 2026-12-21).
+- Policy: same as above (Jest + RNTL, execution method jest). Existing cases run without a provider (Japanese) and do not change. The English case wraps the component in `I18nContext.Provider` with the `en` table. `formatTime` is language-independent (`12/05 10:15`) and keeps its existing cases.
+
+## UT-LRS-012 English heading and result lines in an English context
+
+- **ID**: UT-LRS-012
+- **観点**: 正常値
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+The heading and the lines of every kind of finished run in English; the text switches when the language changes.
+
+### Preconditions
+
+- Wrapper with the `en` table; `startedAt = '2026-12-05T10:15:30.123+09:00'`
+
+### Input
+
+- A: `SUCCEEDED` (total 10, uploaded 9, unknown 1, failed 1)
+- B: `SUCCEEDED` (total 0)
+- C: `CANCELLED` (uploaded 3, failed 0)
+- D: `FAILED` with `errorCode = 'SETTINGS_INCOMPLETE'`
+- E: `RUNNING`
+- F: render A with the `ja` context, then re-render with the `en` context
+
+### Expected result
+
+- A: heading `Last run (started 12/05 10:15)`; lines `Done. Sent 9 (1 unknown), failed 1` and `Photos that failed will be sent again next time`
+- B: the line `There were no unprocessed photos`
+- C: the line `Stopped. Sent 3, failed 0`
+- D: the line `Could not run because some settings are missing`, with the error look
+- E: nothing is rendered
+- F: before, the heading and lines are the Japanese literals of UT-LRS-004 (the first line of the Japanese result contains `完了しました`); after, they are the English text of A, with no remount
+- No Japanese characters appear in the output of A to D

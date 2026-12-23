@@ -8,8 +8,7 @@ tags:
 # 後始末: scripts/snap-files.sh expect 1（run-case.sh が実行。確認後に SNAP_*.jpg を消す）。
 # 2 秒はエミュレータでは参考値。「保存しています…」の間の表示は保存が速く読み取りが競合するため、
 # 自動では確認しない（結果の「撮影」に戻って押せることで確認する）。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/setup-camera.yaml
 - tapOn:
     id: tab-camera

@@ -1,0 +1,50 @@
+appId: com.snapsort
+name: ST-LANG-016 (part 2) The batch progress and the result text in Japanese after clearing the data
+tags:
+  - system
+  - ui-language
+  - batch
+  - aws
+---
+# ST-LANG-016 の後半（手順 4-5）。flows/ には置かない（config.yaml の flows/* に拾われて単独のケースになるのを避ける）。
+# 実行: scripts/lang-run-case.sh ST-LANG-016 が、前半（flows/ST-LANG-016.yaml）の直後に
+#   reset-app.sh ja-JP（pm clear → 日本語に固定）を挟んで続けて実行する。単独では実行しない。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID（前半と同じ）。写真は 60 枚のまま（端末のファイルは前半で消えない）。
+# 日本語端末なので、データ消去後の Auto は日本語。仕様どおり「日本語」も押して選ぶ。
+- launchApp
+- runFlow:
+    file: ../subflows/lang-configure-valid.yaml
+    env:
+      SAVED_TEXT: "設定を保存しました"
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow:
+    file: ../subflows/lang-choose.yaml
+    env:
+      OPTION: ja
+- runFlow: ../subflows/goto-home.yaml
+- assertVisible:
+    id: start-button
+    text: "処理を開始"
+    enabled: true
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible:
+      id: progress-text
+      text: "写真を分類しています（([1-9]|[1-5][0-9]) / 60）"
+    timeout: 120000
+- assertVisible: "送信"
+- assertVisible: "うち unknown"
+- assertVisible: "失敗"
+- assertVisible:
+    id: cancel-button
+    text: "中断"
+- takeScreenshot: ST-LANG-016_JA_PROGRESS
+- extendedWaitUntil:
+    visible: "完了しました。送信 60 件（うち unknown \\d+ 件）、失敗 0 件"
+    timeout: 600000
+- assertVisible: "前回の結果（.* 開始）"
+- assertNotVisible:
+    id: progress-panel
+- runFlow: ../subflows/lang-assert-no-english.yaml
+- takeScreenshot: ST-LANG-016_END

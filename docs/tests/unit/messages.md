@@ -552,3 +552,165 @@ MSG-024〜029 の定数が設計書どおりであることを確認する。
 
 - `'分類モデルを読み込めませんでした。アプリを再インストールしてください'`
 - null・空は `'予期しないエラーが発生しました'`
+
+
+## 2026-12-21 additions (O-06)
+
+- Feature: UI language (changes/20261221-ui-language)
+- Target: `src/messages.ts` (`errorMessage(t, code)`, `fieldErrorMessage(t, code)`, `runSummary(t, status)`, `codeOf`). These now take the message table of the language shown as the first argument. The table contents themselves are in i18n.md.
+- Input: detailed design 5-3 (message list in both languages, "Languages (O-06)" note), 3-2
+- Language of this section: English (user decision 2026-12-21).
+
+### Policy of the added cases
+
+- Same as above: pure TypeScript, Jest, execution method jest. Tests import the `en` and `ja` tables from `src/i18n` and pass them in. Expected texts are literals from design 5-3.
+- Effect on existing cases (existing text is not changed; the implementer adapts the test code): UT-MSG-001 to 005 (the `MSG` constant and the formatter functions) now live in the tables and are checked in i18n.md (UT-I18N-013 to 015). UT-MSG-006 to 022 keep their expectations but pass the `ja` table as the first argument.
+
+## UT-MSG-023 errorMessage with the English table returns English text for every code
+
+- **ID**: UT-MSG-023
+- **観点**: 正常値
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+All ten native codes give the English message of the same message ID as in Japanese.
+
+### Preconditions
+
+- Table `en`
+
+### Input
+
+- `errorMessage(en, code)` for (`it.each`): `SETTINGS_INCOMPLETE` / `FOLDER_PERMISSION_LOST` / `MODEL_INVALID` / `E_CAPTURE_FAILED` / `E_CAMERA_UNAVAILABLE` / `E_BATCH_RUNNING` / `CREDENTIALS_ERROR` / `E_PICK_FAILED` / `E_NO_ACTIVITY` / `E_FOLDER_NOT_SET`
+
+### Expected result
+
+- In order: `Could not run because some settings are missing` / `Cannot access the target folder. Choose the folder again in Settings` / `Could not load the classification model. Please reinstall the app` / `Could not take the photo. Please try again` / `The camera is not available. Allow camera access in Settings` / `Settings cannot be changed while photos are being processed` / `Could not connect. Check the region and the identity pool ID` / `Could not select the folder` / `Could not select the folder` / `To take photos, choose a save folder in Settings`
+- None of the results contains Japanese characters
+
+## UT-MSG-024 fieldErrorMessage with the English table returns English text for every V_ code
+
+- **ID**: UT-MSG-024
+- **観点**: 正常値
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+The eight validation codes in English (MSG-040 to 047).
+
+### Preconditions
+
+- Table `en`
+
+### Input
+
+- `fieldErrorMessage(en, code)` for (`it.each`): `V_REQUIRED` / `V_REGION_FORMAT` / `V_BUCKET_FORMAT` / `V_PREFIX_FORMAT` / `V_POOL_FORMAT` / `V_POOL_REGION_MISMATCH` / `V_THRESHOLD_RANGE` / `V_FOLDER_REQUIRED`
+
+### Expected result
+
+- `Required` / `Invalid region (e.g. ap-northeast-1)` / `Invalid bucket name` / `Contains characters that are not allowed. Leave out the leading and trailing "/"` / `Invalid identity pool ID` / `The identity pool region does not match the AWS region` / `Enter a value from 0.10 to 0.95` / `Choose a target folder`
+
+## UT-MSG-025 an unknown or missing code gives MSG-099 of the table that was passed
+
+- **ID**: UT-MSG-025
+- **観点**: 異常値
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+The fallback text follows the language, in both functions, and an `Object.prototype` name still does not return a function.
+
+### Preconditions
+
+- None
+
+### Input
+
+- `errorMessage(en, x)` and `errorMessage(ja, x)` for `x` = `null` / `undefined` / `''` / `'UNKNOWN_CODE'` / `'E_UNEXPECTED'` / `'toString'`
+- `fieldErrorMessage(en, x)` and `fieldErrorMessage(ja, x)` for `x` = `''` / `'V_UNKNOWN'` / `'toString'`
+
+### Expected result
+
+- With `en`: `An unexpected error occurred`; with `ja`: `予期しないエラーが発生しました`
+
+## UT-MSG-026 runSummary with the English table gives English lines
+
+- **ID**: UT-MSG-026
+- **観点**: 出力の正確性
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+Every branch of `runSummary` in English: the formatters MSG-004 and MSG-006, MSG-005, MSG-007, and the failure text.
+
+### Preconditions
+
+- Table `en`; `status(partial)` from `src/test/mockSnapSort.ts`
+
+### Input
+
+- `SUCCEEDED` (total 10, uploaded 9, unknown 1, failed 1) / `SUCCEEDED` (total 10, uploaded 10, unknown 2, failed 0) / `SUCCEEDED` (total 0) / `CANCELLED` (uploaded 3, failed 1) / `CANCELLED` (uploaded 3, failed 0) / `FAILED` with `MODEL_INVALID` / `FAILED` with `null` / `QUEUED` / `RUNNING`
+
+### Expected result
+
+- `['Done. Sent 9 (1 unknown), failed 1', 'Photos that failed will be sent again next time']`
+- `['Done. Sent 10 (2 unknown), failed 0']`
+- `['There were no unprocessed photos']`
+- `['Stopped. Sent 3, failed 1', 'Photos that failed will be sent again next time']`
+- `['Stopped. Sent 3, failed 0']`
+- `['Could not load the classification model. Please reinstall the app']`
+- `['An unexpected error occurred']`
+- `[]` / `[]`
+
+## UT-MSG-027 the same status gives the same structure in both languages
+
+- **ID**: UT-MSG-027
+- **観点**: 組み合わせ
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+Language changes only the words: the number of lines and where MSG-007 appears are the same for `en` and `ja`, and the counts appear in the same line.
+
+### Preconditions
+
+- The statuses of UT-MSG-026
+
+### Input
+
+- `runSummary(en, s)` and `runSummary(ja, s)` for each status
+
+### Expected result
+
+- The arrays have equal length for every status
+- Every number of the status (uploaded, unknown, failed) appears in the first line of both results
+- The two results differ in text for every non-empty result
+
+## UT-MSG-028 the table is not cached between calls
+
+- **ID**: UT-MSG-028
+- **観点**: 冪等性
+- **実行手段**: jest
+- **理由**: -
+
+### Summary
+
+Calling with `ja`, then `en`, then `ja` again gives the right language each time (no module-level state keeps the first language).
+
+### Preconditions
+
+- None
+
+### Input
+
+- `errorMessage(ja, 'MODEL_INVALID')`, `errorMessage(en, 'MODEL_INVALID')`, `errorMessage(ja, 'MODEL_INVALID')`
+
+### Expected result
+
+- `分類モデルを読み込めませんでした。アプリを再インストールしてください` / `Could not load the classification model. Please reinstall the app` / the Japanese text again

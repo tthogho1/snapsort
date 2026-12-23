@@ -6,8 +6,7 @@ tags:
 ---
 # 事前準備: scripts/prepare-case.sh ST-SET-013（Pictures/snapsort-test を作る）。
 # 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/wait-ready.yaml
 # 前提: 設定を保存済み（ST-SET-011 の後の状態）
 - runFlow:

@@ -1,0 +1,64 @@
+appId: com.snapsort
+name: ST-LANG-016 The batch progress and the result text on Home follow the chosen language
+tags:
+  - system
+  - ui-language
+  - batch
+  - aws
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-016（APP_LOCALE=ja-JP。Pictures/snapsort-test に 60 枚）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。後始末: S3 の削除（scripts/s3-cleanup.sh。BASE_PREFIX は実行ごとの st-lang-<日時> を指定する）。
+# このフローは前半（手順 1-3: 英語の進捗と結果）。runner がアプリのデータ消去（pm clear）と言語（ja-JP）の固定を済ませてから始める。
+# 手順 4-5（データを消して設定し直し、日本語で選んで同じ 60 枚をもう一度送る）は後半 parts/ST-LANG-016.part2.yaml。
+#   データ消去は launchApp の clearState ではできない（アプリ単位の言語まで消える）ため、
+#   lang-run-case.sh が前半の直後に reset-app.sh（pm clear → ja-JP）を挟んで後半を続けて実行する。
+#   前半・後半の両方が成功したときだけ ST-LANG-016 は合格（レポートは ST-LANG-016.xml と ST-LANG-016_part2.xml）。
+#   仕様書は「S3 のオブジェクトを消して写真を戻す」。フローは端末のファイル・S3 を操作できないため、
+#   データ消去で処理記録を空にして同じ 60 枚をもう一度送る。S3 に前回のオブジェクトが残る点だけが仕様と違う（同じキーへの上書き）。
+- launchApp
+- runFlow:
+    file: ../subflows/lang-configure-valid.yaml
+    env:
+      SAVED_TEXT: "設定を保存しました"
+
+# 手順 1: 設定で English を選び、ホームへ
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow:
+    file: ../subflows/lang-choose.yaml
+    env:
+      OPTION: en
+- runFlow: ../subflows/goto-home.yaml
+- assertVisible:
+    id: start-button
+    text: "Start processing"
+    enabled: true
+
+# 手順 2: 英語の進捗
+- tapOn:
+    id: start-button
+- extendedWaitUntil:
+    visible:
+      id: progress-panel
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: progress-text
+      text: "Classifying photos \\(([1-9]|[1-5][0-9]) / 60\\)"
+    timeout: 120000
+- assertVisible: "Sent"
+- assertVisible: "Unknown"
+- assertVisible: "Failed"
+- assertVisible:
+    id: cancel-button
+    text: "Stop"
+- takeScreenshot: ST-LANG-016_EN_PROGRESS
+
+# 手順 3: 英語の結果と前回の結果の枠
+- extendedWaitUntil:
+    visible: "Done\\. Sent 60 \\(\\d+ unknown\\), failed 0"
+    timeout: 600000
+- assertVisible: "Last run \\(started .*\\)"
+- assertNotVisible:
+    id: progress-panel
+- runFlow: ../subflows/lang-assert-no-japanese.yaml
+- takeScreenshot: ST-LANG-016_EN_DONE

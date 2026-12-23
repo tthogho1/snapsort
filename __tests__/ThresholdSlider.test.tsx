@@ -2,6 +2,7 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 import { ThresholdSlider, snapThreshold } from '../src/components/ThresholdSlider';
+import { hasJapanese, inLanguage } from '../src/test/i18nContext';
 
 // The native slider is replaced by a plain host view that receives the same props.
 jest.mock('@react-native-community/slider', () => {
@@ -130,5 +131,23 @@ describe('ThresholdSlider', () => {
     await rerender(<ThresholdSlider value={0.7} onChange={onChange} />);
     expect(onChange).toHaveBeenCalledTimes(0);
     expect(screen.getByTestId('threshold-value')).toHaveTextContent('0.70');
+  });
+});
+
+describe('ThresholdSlider (UI language, O-06)', () => {
+  it('UT-SLD-011 英語の文脈で、ラベル・説明・アクセシビリティラベルが英語で、数値と動作は変わらない', async () => {
+    const onChange = jest.fn();
+    await render(inLanguage('en', <ThresholdSlider value={0.55} onChange={onChange} />));
+    expect(screen.getByText('Confidence threshold')).toBeOnTheScreen();
+    expect(slider()).toHaveProp('accessibilityLabel', 'Confidence threshold');
+    expect(
+      screen.getByText('Photos whose detections are all below this confidence are classified as unknown'),
+    ).toBeOnTheScreen();
+    expect(screen.getByTestId('threshold-value')).toHaveTextContent('0.55');
+
+    await drag(0.6);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(0.6);
+    expect(hasJapanese(JSON.stringify(screen.toJSON()))).toBe(false);
   });
 });

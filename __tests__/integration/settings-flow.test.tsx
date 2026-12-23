@@ -5,7 +5,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import App from '../../src/App';
 import { colors } from '../../src/components/theme';
-import { MSG } from '../../src/messages';
+import { ja as MSG } from '../../src/i18n';
 import NativeSnapSort from '../../src/specs/NativeSnapSort';
 import { asMock, goToTab, isDisabled, press, settled } from '../../src/test/flowHelpers';
 import {

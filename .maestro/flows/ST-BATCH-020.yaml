@@ -11,7 +11,6 @@ tags:
 # 通知の権限は「未設定」で起動する（Maestro 既定の全許可にしない）。
 # システムの許可画面は OS で文言が変わるため、英語・日本語の正規表現で押す。
 - launchApp:
-    clearState: true
     permissions:
       all: unset
 - runFlow: ../subflows/wait-ready.yaml

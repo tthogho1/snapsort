@@ -1,0 +1,87 @@
+appId: com.snapsort
+name: ST-LANG-005 The Language row is below the Save buttons on Settings, starts on Auto, and Auto shows the device language in its label
+tags:
+  - system
+  - ui-language
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-005 は英語端末（en-US）と日本語端末（ja-JP）で 2 回流す。
+# フローは環境変数 APP_LOCALE（runner が -e で渡す）で、期待する言語を切り替える。写真は空。
+- runFlow: ../subflows/launch-clean.yaml
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 10000
+
+# 手順 2: 保存・接続テストのボタンの下へスクロールすると言語の行があり、モデル情報より上にある
+# （language-auto を画面中央に寄せるので、上に接続テストのボタン、下にモデル情報が同じ画面に入る）
+- runFlow: ../subflows/lang-show-language.yaml
+# 日本語端末では言語の行の説明文が長く、model-info が画面の下へ出ることがある。
+# 出るまで小さく（約 8%）ずつ上へ送る（language-auto が画面内に残る範囲。下の assertVisible で確認する）
+- repeat:
+    while:
+      notVisible:
+        id: model-info
+    times: 4
+    commands:
+      - swipe:
+          start: 95%, 50%
+          end: 95%, 42%
+- assertVisible:
+    id: language-auto
+- assertVisible:
+    id: language-auto
+    below:
+      id: save-button
+- assertVisible:
+    id: language-auto
+    below:
+      id: test-button
+- assertVisible:
+    id: language-auto
+    above:
+      id: model-info
+
+# 手順 3: 英語端末
+- runFlow:
+    when:
+      true: ${typeof APP_LOCALE !== 'undefined' && APP_LOCALE == 'en-US'}
+    commands:
+      - assertVisible: "Language"
+      - assertVisible:
+          id: language-auto
+          text: "Auto \\(device: English\\)"
+          checked: true
+      - assertVisible:
+          id: language-ja
+          text: "日本語"
+          checked: false
+      - assertVisible:
+          id: language-en
+          text: "English"
+          checked: false
+      - takeScreenshot: ST-LANG-005_en-US
+
+# 手順 3: 日本語端末
+- runFlow:
+    when:
+      true: ${typeof APP_LOCALE !== 'undefined' && APP_LOCALE == 'ja-JP'}
+    commands:
+      - assertVisible: "表示言語"
+      - assertVisible:
+          id: language-auto
+          text: "自動（端末の言語: 日本語）"
+          checked: true
+      - assertVisible:
+          id: language-ja
+          text: "日本語"
+          checked: false
+      - assertVisible:
+          id: language-en
+          text: "English"
+          checked: false
+      - takeScreenshot: ST-LANG-005_ja-JP
+
+# 言語の行には保存ボタンがない（行の中に「保存」「Save」の行内ボタンはなく、選ぶだけで切り替わる。切替は ST-LANG-006）
+- takeScreenshot: ST-LANG-005_END

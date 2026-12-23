@@ -4,9 +4,11 @@
 # （run-case.sh / prepare-case.sh は ST-AUTO を知らないため、このスクリプトで代わりに行う。）
 #
 # 使い方: auto-run-case.sh <ケースID>...        例: auto-run-case.sh ST-AUTO-008 ST-AUTO-009
-# 環境変数: run-case.sh と同じ（REGION / BUCKET / BASE_PREFIX / POOL_ID / BAD_POOL_ID / STORAGE_ROOT / ANDROID_SERIAL）。
+# 環境変数: run-case.sh と同じ（REGION / BUCKET / BASE_PREFIX / POOL_ID / BAD_POOL_ID / STORAGE_ROOT / ANDROID_SERIAL / APP_LOCALE）。
 #   未設定なら infra/terraform の output から取る。しきい値の保存に設定の検証を通す必要があるため、
 #   S3 の値が要るケース（005/008/009/011/012/015/017/019/021）でも、全ケースへ同じ値を渡す。
+# アプリの初期化: 各フローの直前に reset-app.sh（adb shell pm clear com.snapsort → set-app-locale.sh）を行う。
+#   フローの launchApp は clearState を使わない（pm clear がアプリ単位の言語を消すため）。
 # 出力: .maestro/reports/<ケースID>.xml（JUnit）、.maestro/evidence/<ケースID>/（スクリーンショット・ログ）
 # 写真の枚数: フローは端末のファイルを見られないため、フローの後に snap-files.sh expect <N> で確認し、消す。
 #   仕様書の「写真の枚数を数える」のうち、フロー中の途中の枚数は、メッセージの有無で代えている（各フローの冒頭に注記）。
@@ -54,6 +56,8 @@ for id in "$@"; do
   "$here/push-photos.sh" "$dataset"
 
   mkdir -p ".maestro/evidence/$id"
+  # アプリのデータ消去（pm clear）→ 表示言語の固定の順（フローの launchApp は clearState を持たない）
+  bash "$here/reset-app.sh" "${APP_LOCALE:-ja-JP}"
   maestro --device "$ANDROID_SERIAL" test "$flow" "${env_args[@]}" \
     --format junit --output ".maestro/reports/$id.xml" \
     --test-output-dir ".maestro/evidence/$id" || status=1

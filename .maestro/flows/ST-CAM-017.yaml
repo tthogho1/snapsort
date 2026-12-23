@@ -8,8 +8,7 @@ tags:
 # 後始末: scripts/snap-files.sh expect 1（run-case.sh が実行）。
 # 「10 秒ほど待つ」は固定待ちを使えないため、画面の落ち着きを待つ最小限にしている（ST-BATCH-018 と同じ流儀）。
 # 「最近使ったアプリから戻る」は launchApp（stopApp: false）で前面へ戻す（状態は消さない）。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/setup-camera.yaml
 - tapOn:
     id: tab-camera

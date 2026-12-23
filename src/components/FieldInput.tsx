@@ -12,7 +12,11 @@ type Props = {
   testID: string;
 };
 
-/** Labelled single-line input for the settings screen. No auto-correct: values are identifiers. */
+/**
+ * Labelled single-line input for the settings screen. Values are AWS identifiers (ASCII only):
+ * no auto-correct, and `visible-password` makes Android show a plain Latin keyboard without
+ * suggestions, also when the app or the keyboard is in Japanese (O-06).
+ */
 export function FieldInput({ label, value, onChangeText, placeholder, error, editable = true, testID }: Props) {
   return (
     <View style={styles.field}>
@@ -28,6 +32,7 @@ export function FieldInput({ label, value, onChangeText, placeholder, error, edi
         autoCapitalize="none"
         autoCorrect={false}
         spellCheck={false}
+        keyboardType="visible-password"
         editable={editable}
       />
       {error ? (

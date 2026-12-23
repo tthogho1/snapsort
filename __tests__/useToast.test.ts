@@ -1,6 +1,24 @@
 /** useToast. Spec: docs/tests/unit/use-toast.md */
 import { act, renderHook } from '@testing-library/react-native';
+import { createElement, type ReactNode } from 'react';
 import { useToast } from '../src/hooks/useToast';
+import { en, ja, type Messages } from '../src/i18n';
+import { I18nContext, type I18n } from '../src/i18n/useI18n';
+
+/** A wrapper that gives the hook the table of a language (no native module). */
+const contextValue = (lang: 'ja' | 'en', t: Messages): I18n => ({
+  lang,
+  t,
+  setting: lang,
+  deviceLanguage: lang,
+  setLanguage: async () => true,
+});
+const JA_CONTEXT = contextValue('ja', ja);
+const EN_CONTEXT = contextValue('en', en);
+const wrapperOf = (value: () => I18n) =>
+  function Wrapper({ children }: { children: ReactNode }) {
+    return createElement(I18nContext.Provider, { value: value() }, children);
+  };
 
 describe('useToast', () => {
   it('UT-UT-001 初期状態ではトーストは null', async () => {
@@ -118,6 +136,63 @@ describe('useToast', () => {
     const { result } = await renderHook(() => useToast());
     await act(async () => result.current.notify(text));
     expect(result.current.toast).not.toBeNull();
+    expect(result.current.toast?.text).toBe(text);
+  });
+});
+
+describe('useToast (UI language, O-06)', () => {
+  it.each([
+    [{ code: 'E_BATCH_RUNNING' }, 'Settings cannot be changed while photos are being processed'],
+    [{ code: 'E_PICK_FAILED' }, 'Could not select the folder'],
+    [{ code: 'E_NO_ACTIVITY' }, 'Could not select the folder'],
+    [{ code: 'CREDENTIALS_ERROR' }, 'Could not connect. Check the region and the identity pool ID'],
+    [{ code: 'MODEL_INVALID' }, 'Could not load the classification model. Please reinstall the app'],
+  ])('UT-UT-012 英語の文脈で showError(%j) は英語の文言', async (e, text) => {
+    const { result } = await renderHook(() => useToast(), { wrapper: wrapperOf(() => EN_CONTEXT) });
+    await act(async () => result.current.showError(e));
+    expect(result.current.toast?.kind).toBe('error');
+    expect(result.current.toast?.text).toBe(text);
+  });
+
+  it.each([
+    [{ code: 'UNKNOWN_CODE' }],
+    [{}],
+    [new Error('x')],
+    [null],
+    [undefined],
+    [42],
+  ])('UT-UT-013 英語の文脈で showError(%p) は英語の MSG-099', async e => {
+    const { result } = await renderHook(() => useToast(), { wrapper: wrapperOf(() => EN_CONTEXT) });
+    await act(async () => result.current.showError(e));
+    expect(result.current.toast).toMatchObject({ text: 'An unexpected error occurred', kind: 'error' });
+  });
+
+  it('UT-UT-014 文脈の言語が変わると、次の showError は新しい言語になる', async () => {
+    let current = JA_CONTEXT;
+    const { result, rerender } = await renderHook(() => useToast(), { wrapper: wrapperOf(() => current) });
+    await act(async () => result.current.showError({ code: 'E_BATCH_RUNNING' }));
+    expect(result.current.toast?.text).toBe('処理中は設定を変更できません');
+    const before = { ...result.current };
+
+    // No language change: the functions keep their references across renders.
+    await rerender({});
+    expect(result.current.showError).toBe(before.showError);
+
+    current = EN_CONTEXT;
+    await rerender({});
+    await act(async () => result.current.showError({ code: 'E_BATCH_RUNNING' }));
+    expect(result.current.toast?.text).toBe('Settings cannot be changed while photos are being processed');
+    expect(result.current.notify).toBe(before.notify);
+    expect(result.current.hide).toBe(before.hide);
+    expect(result.current.showError).not.toBe(before.showError);
+  });
+
+  it.each([
+    ['英語の文脈で日本語の文言', EN_CONTEXT, '設定を保存しました'],
+    ['日本語の文脈で英語の文言', JA_CONTEXT, 'Settings saved'],
+  ])('UT-UT-015 notify は渡された文言をそのまま表示する (%s)', async (_label, context, text) => {
+    const { result } = await renderHook(() => useToast(), { wrapper: wrapperOf(() => context) });
+    await act(async () => result.current.notify(text));
     expect(result.current.toast?.text).toBe(text);
   });
 });

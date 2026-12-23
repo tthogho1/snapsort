@@ -1,17 +1,20 @@
 /** messages.ts: code → text mapping and run summaries (detailed-design 5-3). Spec: docs/tests/unit/messages.md */
-import {
-  MSG,
-  autoSavedPhotoMessage,
-  cancelledMessage,
-  codeOf,
-  completedMessage,
-  errorMessage,
-  fieldErrorMessage,
-  progressMessage,
-  runSummary,
-  savedPhotoMessage,
-} from '../src/messages';
+import { ja } from '../src/i18n';
+import * as messages from '../src/messages';
 import type { BatchStatus } from '../src/types';
+
+// The cases below check the Japanese text: bind the mapping to the Japanese table (O-06).
+const { codeOf } = messages;
+const progressMessage = ja.progress;
+const completedMessage = ja.completed;
+const cancelledMessage = ja.cancelled;
+const savedPhotoMessage = ja.savedPhoto;
+const autoSavedPhotoMessage = ja.autoSavedPhoto;
+const errorMessage = (code: string | null | undefined) => messages.errorMessage(ja, code);
+const fieldErrorMessage = (code: string) => messages.fieldErrorMessage(ja, code);
+const runSummary = (s: BatchStatus) => messages.runSummary(ja, s);
+/** The message-ID entries of the table (the formatters and screen labels are checked elsewhere). */
+const MSG = Object.fromEntries(Object.entries(ja).filter(([k]) => k.startsWith('MSG_')));
 import { status } from '../src/test/mockSnapSort';
 
 // Literals from detailed-design 5-3 (never reference the constants for expectations).
@@ -43,6 +46,7 @@ describe('MSG constants', () => {
     ['MSG_032', '接続できました'],
     ['MSG_033', '接続できませんでした。リージョンと ID プール ID を確認してください'],
     ['MSG_034', 'フォルダを選択できませんでした'],
+    ['MSG_035', '表示言語を保存できませんでした'],
     ['MSG_040', '入力してください'],
     ['MSG_041', 'リージョンの形式が正しくありません（例: ap-northeast-1）'],
     ['MSG_042', 'バケット名の形式が正しくありません'],
@@ -59,7 +63,7 @@ describe('MSG constants', () => {
   });
 
   it('UT-MSG-001 MSG に設計書にないキーが含まれない（キー数 = 29）', () => {
-    expect(table).toHaveLength(29);
+    expect(table).toHaveLength(30);
     expect(Object.keys(MSG).sort()).toEqual(table.map(([k]) => k).sort());
   });
 });

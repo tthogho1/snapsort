@@ -5,6 +5,7 @@ import { StyleSheet } from 'react-native';
 import * as SafeArea from 'react-native-safe-area-context';
 import { LabelPicker } from '../src/components/LabelPicker';
 import { space } from '../src/components/theme';
+import { hasJapanese, inLanguage } from '../src/test/i18nContext';
 
 const LABELS = ['person', 'bicycle', 'car', 'dog', 'cat'];
 const onDone = jest.fn();
@@ -237,5 +238,36 @@ describe('LabelPicker 防御的ケース', () => {
     expect(rows()).toHaveLength(0);
     await fireEvent.press(screen.getByTestId('label-done'));
     expect(onDone).toHaveBeenCalledWith([]);
+  });
+});
+
+describe('LabelPicker (UI language, O-06)', () => {
+  const englishPicker = () =>
+    inLanguage('en', picker({ labels: ['person', 'cat', 'dog'], selected: ['cat'] }));
+
+  it('UT-LP-019 英語の文脈で、タイトル・絞り込み・件数・ボタンが英語で、動作は変わらない', async () => {
+    await render(englishPicker());
+    expect(screen.getByText('What to auto-capture')).toBeOnTheScreen();
+    expect(screen.getByPlaceholderText('Filter (e.g. dog)')).toBeOnTheScreen();
+    expect(count()).toHaveTextContent('1 selected');
+    expect(screen.getByText('Cancel')).toBeOnTheScreen();
+    expect(screen.getByText('Done')).toBeOnTheScreen();
+    expect(rowNames()).toEqual(['person', 'cat', 'dog']);
+
+    await press('dog');
+    expect(count()).toHaveTextContent('2 selected');
+    expect(hasJapanese(JSON.stringify(screen.toJSON()))).toBe(false);
+
+    await fireEvent.press(screen.getByTestId('label-done'));
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledWith(['cat', 'dog']);
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('UT-LP-019 英語の文脈で「Cancel」は onCancel だけを呼ぶ', async () => {
+    await render(englishPicker());
+    await fireEvent.press(screen.getByTestId('label-cancel'));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
   });
 });

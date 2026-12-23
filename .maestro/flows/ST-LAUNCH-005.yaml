@@ -12,8 +12,7 @@ tags:
 
 # 手順 1: 起動から 1 秒以内に、ホーム画面（タイトル「snapsort」と「対象フォルダ」の欄）
 - evalScript: ${output.t0 = Date.now()}
-- launchApp:
-    clearState: true
+- launchApp
 - extendedWaitUntil:
     visible:
       id: home-folder-name

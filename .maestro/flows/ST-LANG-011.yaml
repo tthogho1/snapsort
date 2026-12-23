@@ -1,0 +1,165 @@
+appId: com.snapsort
+name: ST-LANG-011 Field errors and "Settings saved" come out in the chosen language
+tags:
+  - system
+  - ui-language
+  - settings
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-011（APP_LOCALE=en-US。写真は空）。
+# 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID（手順 6 の正しい値の保存に使う）。
+# 実装できなかった部分: 仕様書の手順 3 の「しきい値 0.05」。しきい値は 0.10〜0.95 のスライダーで、画面から 0.05 は作れない
+#   （手順 3 の入力を region=abc だけにしている）。しきい値のエラー文言「Enter a value from 0.10 to 0.95」/
+#   「0.10〜0.95 の範囲で指定してください」は単体・結合テスト側で確認する。
+# 入力欄への入力は lang-set-field.yaml（エラー文言でレイアウトが動いても別の欄へ入らないよう、
+#   フォーカスを確認し、違えばやり直す）。set-field.yaml は使わない。
+- runFlow: ../subflows/launch-clean.yaml
+- runFlow: ../subflows/goto-settings.yaml
+
+# 手順 1-2: 空のまま保存 → 英語のエラー
+- runFlow: ../subflows/tap-save.yaml
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-region
+      MESSAGE: "Required"
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-bucket
+      MESSAGE: "Required"
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-prefix
+      MESSAGE: "Required"
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-pool
+      MESSAGE: "Required"
+- scrollUntilVisible:
+    element:
+      id: folder-error
+    direction: UP
+    timeout: 20000
+- assertVisible:
+    id: folder-error
+    text: "Choose a target folder"
+- runFlow: ../subflows/lang-assert-no-japanese.yaml
+
+# 手順 3: region に abc → 形式エラー（キーボードはしきい値の数字を押して閉じる）
+- runFlow:
+    file: ../subflows/lang-set-field.yaml
+    env:
+      FIELD_ID: input-region
+      VALUE: "abc"
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: threshold-value
+- tapOn:
+    id: threshold-value
+- runFlow: ../subflows/tap-save.yaml
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-region
+      MESSAGE: "Invalid region \\(e\\.g\\. ap-northeast-1\\)"
+- takeScreenshot: ST-LANG-011_EN_ERRORS
+
+# 手順 4: 日本語にする（入力は消さない）
+- runFlow:
+    file: ../subflows/lang-choose.yaml
+    env:
+      OPTION: ja
+
+# 手順 5: 保存を押し直す → 同じエラーが日本語
+- runFlow: ../subflows/tap-save.yaml
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-region
+      MESSAGE: "リージョンの形式が正しくありません（例: ap-northeast-1）"
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-bucket
+      MESSAGE: "入力してください"
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-prefix
+      MESSAGE: "入力してください"
+- runFlow:
+    file: ../subflows/assert-field-error.yaml
+    env:
+      FIELD_ID: input-pool
+      MESSAGE: "入力してください"
+- scrollUntilVisible:
+    element:
+      id: folder-error
+    direction: UP
+    timeout: 20000
+- assertVisible:
+    id: folder-error
+    text: "対象フォルダを選択してください"
+# 入力した値は言語を切り替えても消えない
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: input-region
+- assertVisible:
+    id: input-region
+    text: "abc"
+- takeScreenshot: ST-LANG-011_JA_ERRORS
+
+# 手順 6: 正しい値で保存 → 日本語のメッセージ
+- runFlow:
+    file: ../subflows/pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+- runFlow:
+    file: ../subflows/lang-set-field.yaml
+    env:
+      FIELD_ID: input-region
+      VALUE: ${REGION}
+- runFlow:
+    file: ../subflows/lang-set-field.yaml
+    env:
+      FIELD_ID: input-bucket
+      VALUE: ${BUCKET}
+- runFlow:
+    file: ../subflows/lang-set-field.yaml
+    env:
+      FIELD_ID: input-prefix
+      VALUE: ${BASE_PREFIX}
+- runFlow:
+    file: ../subflows/lang-set-field.yaml
+    env:
+      FIELD_ID: input-pool
+      VALUE: ${POOL_ID}
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: threshold-value
+- tapOn:
+    id: threshold-value
+- runFlow: ../subflows/tap-save.yaml
+- extendedWaitUntil:
+    visible: "設定を保存しました"
+    timeout: 10000
+- assertNotVisible: "Settings saved"
+- takeScreenshot: ST-LANG-011_JA_SAVED
+
+# 英語にして、もう一度正しい保存 → 英語のメッセージ
+- runFlow:
+    file: ../subflows/lang-choose.yaml
+    env:
+      OPTION: en
+- runFlow: ../subflows/tap-save.yaml
+- extendedWaitUntil:
+    visible: "Settings saved"
+    timeout: 10000
+- assertNotVisible: "設定を保存しました"
+- takeScreenshot: ST-LANG-011_END

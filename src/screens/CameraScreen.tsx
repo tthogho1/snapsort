@@ -21,7 +21,9 @@ import { useForeground } from '../hooks/useForeground';
 import { useSettings } from '../hooks/useSettings';
 import { useToast } from '../hooks/useToast';
 import { THRESHOLD_DEFAULT } from '../constants';
-import { MSG, autoSavedPhotoMessage, savedPhotoMessage, errorMessage } from '../messages';
+import { useI18n } from '../i18n/useI18n';
+import type { Messages } from '../i18n';
+import { errorMessage } from '../messages';
 import SnapCameraView, {
   Commands,
   type AutoCaptureStatus,
@@ -40,18 +42,18 @@ type CameraRef = React.ElementRef<typeof SnapCameraView>;
 export const SAVING_TIMEOUT_MS = 15000;
 
 /** Status line under the auto-capture switch, by AutoCaptureStatus.state. */
-function autoStatusText(state: AutoCaptureState, errorCode: string | null): string | null {
+function autoStatusText(t: Messages, state: AutoCaptureState, errorCode: string | null): string | null {
   switch (state) {
     case 'loading':
-      return MSG.MSG_026;
+      return t.MSG_026;
     case 'watching':
-      return MSG.MSG_024;
+      return t.MSG_024;
     case 'waiting':
-      return MSG.MSG_025;
+      return t.MSG_025;
     case 'saving':
-      return MSG.MSG_029;
+      return t.MSG_029;
     case 'error':
-      return errorMessage(errorCode);
+      return errorMessage(t, errorCode);
     default:
       return null;
   }
@@ -64,6 +66,7 @@ export function CameraScreen() {
   const { permission, request, openSettings } = useCameraPermission();
   const { settings, loadError } = useSettings();
   const { toast, notify, hide } = useToast();
+  const { t } = useI18n();
   const auto = useAutoCapture();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [autoStatus, setAutoStatus] = useState<{ state: AutoCaptureState; errorCode: string | null }>({
@@ -84,7 +87,7 @@ export function CameraScreen() {
   const hasLabels = auto.value.labels.length > 0;
   // Saved photos need a folder; without labels there is nothing to watch for.
   const autoOn = auto.value.enabled && hasLabels && folderSet && !loading;
-  const autoText = autoOn ? autoStatusText(autoStatus.state, autoStatus.errorCode) : null;
+  const autoText = autoOn ? autoStatusText(t, autoStatus.state, autoStatus.errorCode) : null;
   // An auto capture is saving: a press now could only fail (one capture at a time).
   const autoSaving = autoOn && autoStatus.state === 'saving';
 
@@ -109,8 +112,8 @@ export function CameraScreen() {
     if (!saving) {
       return;
     }
-    const t = setTimeout(() => setSaving(false), SAVING_TIMEOUT_MS);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setSaving(false), SAVING_TIMEOUT_MS);
+    return () => clearTimeout(timer);
   }, [saving]);
 
   const onShutter = useCallback(() => {
@@ -130,12 +133,12 @@ export function CameraScreen() {
         setSaving(false);
       }
       if (r.ok && r.fileName) {
-        notify(isAuto ? autoSavedPhotoMessage(r.label ?? '', r.fileName) : savedPhotoMessage(r.fileName));
+        notify(isAuto ? t.autoSavedPhoto(r.label ?? '', r.fileName) : t.savedPhoto(r.fileName));
       } else {
-        notify(errorMessage(r.errorCode), 'error');
+        notify(errorMessage(t, r.errorCode), 'error');
       }
     },
-    [notify],
+    [notify, t],
   );
 
   const onAutoCaptureStatus = useCallback((e: { nativeEvent: AutoCaptureStatus }) => {
@@ -145,29 +148,29 @@ export function CameraScreen() {
   const onToggleAuto = useCallback(
     async (on: boolean) => {
       if (!(await auto.setEnabled(on))) {
-        notify(MSG.MSG_028, 'error');
+        notify(t.MSG_028, 'error');
       }
     },
-    [auto, notify],
+    [auto, notify, t],
   );
 
   const onPickLabels = useCallback(
     async (labels: string[]) => {
       setPickerOpen(false);
       if (!(await auto.setLabels(labels))) {
-        notify(MSG.MSG_028, 'error');
+        notify(t.MSG_028, 'error');
       }
     },
-    [auto, notify],
+    [auto, notify, t],
   );
 
   const onCameraError = useCallback(
     (e: { nativeEvent: CameraError }) => {
       setCameraFailed(true);
       setCameraReady(false);
-      notify(errorMessage(e.nativeEvent.code), 'error');
+      notify(errorMessage(t, e.nativeEvent.code), 'error');
     },
-    [notify],
+    [notify, t],
   );
 
   const onCameraReadyChange = useCallback((e: { nativeEvent: CameraReadyChange }) => {
@@ -223,14 +226,14 @@ export function CameraScreen() {
       <View style={styles.controls}>
         {!loading && !folderSet ? (
           <SetupBanner
-            message={MSG.MSG_002}
-            actionLabel="設定を開く"
+            message={t.MSG_002}
+            actionLabel={t.common.openSettings}
             onAction={() => navigation.navigate('Settings')}
             testID="camera-folder-banner"
           />
         ) : null}
         <View style={styles.autoRow}>
-          <Text style={styles.autoTitle}>自動撮影</Text>
+          <Text style={styles.autoTitle}>{t.camera.autoCapture}</Text>
           <Switch
             value={autoOn}
             onValueChange={onToggleAuto}
@@ -239,7 +242,7 @@ export function CameraScreen() {
           />
           <View style={styles.autoSpacer} />
           <Button
-            title="対象を選ぶ"
+            title={t.camera.pickTargets}
             variant="secondary"
             onPress={() => setPickerOpen(true)}
             disabled={auto.modelLabels === null}
@@ -248,10 +251,10 @@ export function CameraScreen() {
         </View>
         <Text style={styles.autoLabels} numberOfLines={2} testID="auto-capture-labels">
           {auto.loadError
-            ? errorMessage((auto.loadError as { code?: string }).code)
+            ? errorMessage(t, (auto.loadError as { code?: string }).code)
             : hasLabels
-              ? `対象: ${auto.value.labels.join(', ')}`
-              : MSG.MSG_027}
+              ? t.camera.targets(auto.value.labels.join(', '))
+              : t.MSG_027}
         </Text>
         {autoText ? (
           <Text
@@ -261,10 +264,10 @@ export function CameraScreen() {
           </Text>
         ) : null}
         {cameraFailed ? (
-          <Button title="カメラを再起動" variant="secondary" onPress={restartCamera} testID="camera-restart" />
+          <Button title={t.camera.restart} variant="secondary" onPress={restartCamera} testID="camera-restart" />
         ) : null}
         <Button
-          title={saving ? '保存しています…' : '撮影'}
+          title={saving ? t.common.saving : t.camera.shoot}
           disabled={!active || !cameraReady || loading || !folderSet || saving || autoSaving || cameraFailed}
           onPress={onShutter}
           testID="shutter-button"

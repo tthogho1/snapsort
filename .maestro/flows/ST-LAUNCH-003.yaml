@@ -6,8 +6,7 @@ tags:
 ---
 # 事前準備なし（写真不要）。
 # 1 回目: 起動 → ホームが開く → 設定でモデル情報
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/check-home-then-model.yaml
 
 # 手順 3-6: 完全終了 → 起動し直しを 2 回。毎回ホームから始まり（前回の設定画面ではない）、同じ表示になる

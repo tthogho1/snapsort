@@ -6,8 +6,7 @@ tags:
 ---
 # 事前準備: scripts/prepare-case.sh ST-SET-008（Pictures/snapsort-test を作る）。
 # 環境変数: REGION, BUCKET, POOL_ID（形式が正しい検証用の値）。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/wait-ready.yaml
 - runFlow: ../subflows/goto-settings.yaml
 # 前提: 対象フォルダ選択済み、リージョン・バケット・ID プール ID は検証用の値

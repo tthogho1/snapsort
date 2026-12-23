@@ -2,11 +2,35 @@ appId: com.snapsort
 ---
 # 設定画面で、指定の要素を画面中央に出す。
 # 入力: TARGET_ID（testID）。いったん先頭へ戻してから下へ探すので、スクロール位置に依存しない。
+# O-06 で設定画面が長くなり、scrollUntilVisible の中央からのスワイプが画面を動かさないことがあった
+# （ST-LAUNCH-001）。そこで右端（95%）からのスワイプで先に動かし、そのあと scrollUntilVisible で中央に寄せる。
+# 先頭へ戻す
+- repeat:
+    while:
+      notVisible:
+        id: folder-name
+    times: 14
+    commands:
+      # Gboard（visible-password の高いキーボード）が下側約 37% を覆っていてもスワイプが効くよう、上側 20〜55% だけを使う
+      - swipe:
+          start: 95%, 20%
+          end: 95%, 55%
 - scrollUntilVisible:
     element:
       id: folder-name
     direction: UP
     timeout: 20000
+# 目的の要素まで下へ
+- repeat:
+    while:
+      notVisible:
+        id: ${TARGET_ID}
+    times: 18
+    commands:
+      # キーボードが開いていても効くよう、キーボードより上（55%→20%）でスワイプする
+      - swipe:
+          start: 95%, 55%
+          end: 95%, 20%
 - scrollUntilVisible:
     element:
       id: ${TARGET_ID}

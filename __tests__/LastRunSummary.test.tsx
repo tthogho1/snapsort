@@ -2,6 +2,7 @@
 import { render, screen } from '@testing-library/react-native';
 import React from 'react';
 import { LastRunSummary, formatTime } from '../src/components/LastRunSummary';
+import { hasJapanese, inLanguage } from '../src/test/i18nContext';
 import { status } from '../src/test/mockSnapSort';
 
 const RETRY = '失敗した写真は、次回の処理で再送します';
@@ -120,5 +121,78 @@ describe('LastRunSummary', () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+});
+
+describe('LastRunSummary (UI language, O-06)', () => {
+  const STARTED = '2026-12-05T10:15:30.123+09:00';
+  const A = status({
+    state: 'SUCCEEDED',
+    total: 10,
+    processed: 10,
+    uploaded: 9,
+    unknown: 1,
+    failed: 1,
+    startedAt: STARTED,
+  });
+  const noJapanese = () => expect(hasJapanese(JSON.stringify(screen.toJSON()))).toBe(false);
+
+  it('UT-LRS-012 A: 成功＋失敗ありの英語の見出しと行', async () => {
+    await render(inLanguage('en', <LastRunSummary status={A} />));
+    expect(screen.getByText('Last run (started 12/05 10:15)')).toBeOnTheScreen();
+    expect(screen.getByText('Done. Sent 9 (1 unknown), failed 1')).toBeOnTheScreen();
+    expect(screen.getByText('Photos that failed will be sent again next time')).toBeOnTheScreen();
+    noJapanese();
+  });
+
+  it('UT-LRS-012 B: 対象なしの成功は英語の MSG-005', async () => {
+    await render(
+      inLanguage('en', <LastRunSummary status={status({ state: 'SUCCEEDED', total: 0, startedAt: STARTED })} />),
+    );
+    expect(screen.getByText('There were no unprocessed photos')).toBeOnTheScreen();
+    noJapanese();
+  });
+
+  it('UT-LRS-012 C: 中断は英語の MSG-006', async () => {
+    await render(
+      inLanguage(
+        'en',
+        <LastRunSummary status={status({ state: 'CANCELLED', uploaded: 3, failed: 0, startedAt: STARTED })} />,
+      ),
+    );
+    expect(screen.getByText('Stopped. Sent 3, failed 0')).toBeOnTheScreen();
+    noJapanese();
+  });
+
+  it('UT-LRS-012 D: FAILED は英語のエラー文言とエラー用の見た目', async () => {
+    await render(
+      inLanguage(
+        'en',
+        <LastRunSummary status={status({ state: 'FAILED', errorCode: 'SETTINGS_INCOMPLETE', startedAt: STARTED })} />,
+      ),
+    );
+    const text = 'Could not run because some settings are missing';
+    expect(screen.getByText(text)).toBeOnTheScreen();
+    expect(screen.getByText(text)).toHaveStyle({ color: ERROR_TEXT });
+    expect(screen.getByTestId('last-run')).toHaveStyle({ backgroundColor: ERROR_BG });
+    noJapanese();
+  });
+
+  it('UT-LRS-012 E: RUNNING は何も表示しない', async () => {
+    await render(inLanguage('en', <LastRunSummary status={status({ state: 'RUNNING', startedAt: STARTED })} />));
+    expect(screen.queryByTestId('last-run')).toBeNull();
+  });
+
+  it('UT-LRS-012 F: 文脈を ja から en に変えると、再マウントなしで英語になる', async () => {
+    const { rerender } = await render(inLanguage('ja', <LastRunSummary status={A} />));
+    expect(screen.getByText('前回の結果（12/05 10:15 開始）')).toBeOnTheScreen();
+    expect(screen.getByText(/完了しました/)).toBeOnTheScreen();
+    expect(screen.getByText(RETRY)).toBeOnTheScreen();
+
+    await rerender(inLanguage('en', <LastRunSummary status={A} />));
+    expect(screen.getByText('Last run (started 12/05 10:15)')).toBeOnTheScreen();
+    expect(screen.getByText('Done. Sent 9 (1 unknown), failed 1')).toBeOnTheScreen();
+    expect(screen.getByText('Photos that failed will be sent again next time')).toBeOnTheScreen();
+    expect(screen.queryByText(/完了しました/)).toBeNull();
   });
 });

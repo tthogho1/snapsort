@@ -1,0 +1,80 @@
+appId: com.snapsort
+name: ST-LANG-002 English device, first launch - the whole Settings screen is in English
+tags:
+  - system
+  - ui-language
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-002（APP_LOCALE=en-US。写真は空）。
+- runFlow: ../subflows/launch-clean.yaml
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 10000
+- runFlow: ../subflows/lang-assert-no-japanese.yaml
+
+# 上から下へ読む（lang-see-down は下方向にだけ探すので、画面の並び順に呼ぶ）
+# 並び順: 対象フォルダ → S3 → 分類 → 保存・接続テスト → 表示言語 → モデル情報（O-06 で言語の欄は保存ボタンの下へ移った）
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Target folder"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Choose folder"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "S3 destination"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "AWS region"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Bucket name"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Base folder"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Cognito identity pool ID"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Classification"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Confidence threshold"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Photos whose detections are all below this confidence are classified as unknown"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Save"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Test connection"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "The connection test uses the saved settings"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Language"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "Model"
+- runFlow: ../subflows/lang-assert-no-japanese.yaml
+- takeScreenshot: ST-LANG-002_END

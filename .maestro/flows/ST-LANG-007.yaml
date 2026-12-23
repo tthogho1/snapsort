@@ -1,0 +1,91 @@
+appId: com.snapsort
+name: ST-LANG-007 English device - choosing Japanese switches every tab at once
+tags:
+  - system
+  - ui-language
+  - camera
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-007（APP_LOCALE=en-US。写真は空）。カメラの権限は許可済み。
+- launchApp
+- runFlow: ../subflows/setup-camera.yaml
+
+# 手順 1: Settings で「日本語」を押す
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 10000
+- runFlow:
+    file: ../subflows/lang-choose.yaml
+    env:
+      OPTION: ja
+
+# 手順 2: 同じ画面が日本語になり、Auto は「端末の言語: English」と表示する
+- assertVisible: "表示言語"
+- assertVisible:
+    id: language-ja
+    text: "日本語"
+    checked: true
+- assertVisible:
+    id: language-auto
+    text: "自動（端末の言語: English）"
+    checked: false
+- runFlow: ../subflows/lang-assert-no-english.yaml
+# 言語の欄は保存ボタンの下にあるので、先頭の「対象フォルダ」は上へ戻して確認する
+- runFlow:
+    file: ../subflows/scroll-to.yaml
+    env:
+      TARGET_ID: folder-name
+- assertVisible: "対象フォルダ"
+- runFlow: ../subflows/lang-assert-no-english.yaml
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "フォルダを選択"
+- runFlow:
+    file: ../subflows/lang-see-down.yaml
+    env:
+      TEXT: "保存"
+- takeScreenshot: ST-LANG-007_SETTINGS
+
+# 手順 3: ホーム・カメラ・対象の選択画面
+- tapOn:
+    id: tab-home
+- extendedWaitUntil:
+    visible:
+      id: home-folder-name
+    timeout: 10000
+- assertVisible: "ホーム"
+- assertVisible: "カメラ"
+- assertVisible: "設定"
+- runFlow: ../subflows/lang-assert-no-english.yaml
+- tapOn:
+    id: tab-camera
+- runFlow:
+    file: ../subflows/lang-wait-camera-preview.yaml
+    env:
+      SHUTTER: "撮影"
+- assertVisible: "自動撮影"
+- assertVisible:
+    id: auto-capture-pick
+    text: "対象を選ぶ"
+- runFlow:
+    file: ../subflows/lang-open-picker.yaml
+    env:
+      TITLE: "自動撮影する対象"
+- runFlow: ../subflows/lang-assert-no-english.yaml
+- tapOn:
+    id: label-cancel
+- extendedWaitUntil:
+    notVisible:
+      id: label-filter
+    timeout: 10000
+
+# 手順 4: 設定へ戻っても「日本語」が選択のまま
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow: ../subflows/lang-show-language.yaml
+- assertVisible:
+    id: language-ja
+    checked: true
+- takeScreenshot: ST-LANG-007_END

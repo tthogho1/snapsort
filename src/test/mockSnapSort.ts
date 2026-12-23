@@ -82,6 +82,9 @@ export function createNativeMock() {
       enabled: input.enabled,
       labels: input.labels.filter(l => MODEL_LABELS.includes(l)),
     })),
+    // Tests run in Japanese unless they choose otherwise (the existing tests check Japanese text).
+    getLanguageSettings: jest.fn(async () => ({ language: 'auto', deviceLanguage: 'ja' })),
+    saveLanguage: jest.fn(async (_language: string) => undefined),
     startBatch: jest.fn(async () => 'run-1'),
     cancelBatch: jest.fn(async () => undefined),
     getBatchStatus: jest.fn(async (): Promise<BatchStatus | null> => null),

@@ -4,15 +4,18 @@
 import { NavigationContainer } from '@react-navigation/native';
 import { StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { LanguageProvider } from './i18n/LanguageProvider';
 import { RootTabs } from './navigation/RootTabs';
 
 function App() {
   return (
     <SafeAreaProvider>
       <StatusBar barStyle="dark-content" />
-      <NavigationContainer>
-        <RootTabs />
-      </NavigationContainer>
+      <LanguageProvider>
+        <NavigationContainer>
+          <RootTabs />
+        </NavigationContainer>
+      </LanguageProvider>
     </SafeAreaProvider>
   );
 }

@@ -9,8 +9,7 @@ tags:
 # 環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID,
 #   BAD_POOL_ID（検証用リージョンと同じリージョンで形式が正しいが実在しない ID。
 #                例 "<REGION>:00000000-0000-0000-0000-000000000000"。run-case.sh が未指定なら自動で組み立てる）。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/wait-ready.yaml
 - runFlow:
     file: ../subflows/configure-valid.yaml

@@ -6,8 +6,7 @@ tags:
 ---
 # 事前準備: scripts/prepare-case.sh ST-SET-007（Pictures/snapsort-test を作る）。
 # 入力値は仕様書の誤入力例（実在の値は使わない）。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/wait-ready.yaml
 - runFlow: ../subflows/goto-settings.yaml
 # 前提: 対象フォルダを選択済み

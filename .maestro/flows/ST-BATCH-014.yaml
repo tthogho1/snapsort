@@ -18,6 +18,7 @@ tags:
     env:
       FIELD_ID: input-prefix
       VALUE: "not-allowed"
+- runFlow: ../subflows/close-keyboard.yaml
 - runFlow: ../subflows/tap-save.yaml
 - extendedWaitUntil:
     visible: "設定を保存しました"
@@ -43,6 +44,7 @@ tags:
     env:
       FIELD_ID: input-prefix
       VALUE: ${BASE_PREFIX}
+- runFlow: ../subflows/close-keyboard.yaml
 - runFlow: ../subflows/tap-save.yaml
 - extendedWaitUntil:
     visible: "設定を保存しました"

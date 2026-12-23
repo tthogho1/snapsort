@@ -8,8 +8,7 @@ tags:
 # 2 秒はプレビューだけの目標（エミュレータでは参考値。超えた場合は ST-CAM-019 の実機で判断する）。
 # 「撮影」ボタンが押せるまでの時間は記録のみ（目標値なし。commands.json の所要時間に残る）。
 # 準備前のボタンの状態の確認は一瞬で終わりうるため ST-CAM-022 で行う。ここでは押せるようになることだけを確認する。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/setup-camera.yaml
 
 - tapOn:

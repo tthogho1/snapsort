@@ -615,3 +615,180 @@ ID プール ID が未設定（`null`）から設定されるときも「変わ�
 ### 期待結果
 
 - A・B とも、読み出した `labels` が保存した集合と等しい（B は 80 件）
+
+
+## 2026-12-21 additions (O-06)
+
+- Feature: UI language (changes/20261221-ui-language)
+- Target: `data/SettingsRepository.kt` (`language` Flow, `currentLanguage()`, `saveLanguage(AppLanguage)`, the `app_language` key)
+- Input: detailed design 4-2 (`app_language`: string `auto` / `ja` / `en`, default `auto`), 1-9
+- Language of this section: English (user decision 2026-12-21).
+
+### Policy of the added cases
+
+- Same as above: real DataStore (Preferences) on a temporary file per test, plain JUnit 5 on the JVM (execution method: junit).
+- To write a value the repository would never write (an unknown stored value), the test writes directly to the same DataStore with `store.edit { it[stringPreferencesKey("app_language")] = "fr" }`.
+
+## UT-SET-025 nothing saved: the language is AUTO
+
+- **ID**: UT-SET-025
+- **観点**: 正常値
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+A fresh install follows the phone's language.
+
+### Preconditions
+
+- A new empty store
+
+### Input
+
+- `currentLanguage()` and the first value of the `language` Flow
+
+### Expected result
+
+- Both are `AppLanguage.AUTO`
+
+## UT-SET-026 a saved language is read back (ja, en, auto)
+
+- **ID**: UT-SET-026
+- **観点**: 正常値
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+Round trip of all three values, with overwrite in any order.
+
+### Preconditions
+
+- A new empty store
+
+### Input
+
+- `saveLanguage(JA)` then read; `saveLanguage(EN)` then read; `saveLanguage(AUTO)` then read (`@ParameterizedTest` for the single saves, one sequence test for the overwrites)
+
+### Expected result
+
+- `currentLanguage()` returns the saved value each time
+- The sequence `JA → EN → AUTO → JA` ends with `JA`; `AUTO` after `EN` goes back to `AUTO` (it is stored, not removed)
+
+## UT-SET-027 an unknown stored value is read as AUTO
+
+- **ID**: UT-SET-027
+- **観点**: 異常値
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+A damaged or future value must not break the app or force a language.
+
+### Preconditions
+
+- The key `app_language` is written directly with the value
+
+### Input
+
+- `"fr"` / `"JA"` / `"ja-JP"` / `""` (`@ParameterizedTest`)
+
+### Expected result
+
+- `currentLanguage()` is `AUTO`, and the Flow emits `AUTO`, no exception
+
+## UT-SET-028 the key name and type are fixed as in design 4-2
+
+- **ID**: UT-SET-028
+- **観点**: 出力の正確性
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+The key is `app_language` and holds the plain string of `AppLanguage.js` (changing it would reset every user's choice).
+
+### Preconditions
+
+- None
+
+### Input
+
+- `saveLanguage(JA)`, then read the raw Preferences
+
+### Expected result
+
+- The raw Preferences contain a string key named `app_language` with the value `"ja"`; with `saveLanguage(EN)` the value is `"en"`, with `AUTO` it is `"auto"`
+
+## UT-SET-029 the language is independent from the other settings
+
+- **ID**: UT-SET-029
+- **観点**: 組み合わせ
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+Saving the language does not change S3, folder, guest ID or auto-capture settings, and saving those does not change the language.
+
+### Preconditions
+
+- The standard S3 settings, folder, guest ID and `AutoCaptureSettings(true, setOf("dog"))` saved, and the language `EN`
+
+### Input
+
+- `saveLanguage(JA)`; then (in a second case) `saveS3`, `saveTargetFolder`, `saveCognitoIdentityId`, `saveAutoCapture` with new values
+
+### Expected result
+
+- After `saveLanguage(JA)`: all other values are unchanged and the Cognito guest ID is not cleared
+- After the other saves: `currentLanguage()` is still `EN`
+
+## UT-SET-030 the language Flow emits after every save
+
+- **ID**: UT-SET-030
+- **観点**: 非同期処理
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+A subscriber sees every change; the same value saved twice does not break the Flow.
+
+### Preconditions
+
+- A collector on `language` started on `TestScope`
+
+### Input
+
+- `saveLanguage(JA)`, `saveLanguage(EN)`, `saveLanguage(EN)`, `saveLanguage(AUTO)`
+
+### Expected result
+
+- The collected values, after removing the repeated value that the Flow itself may drop, start with `AUTO` (the initial value) and end with `AUTO`, and contain `JA` and `EN` in this order
+- `currentLanguage()` equals the last collected value
+
+## UT-SET-031 another instance reads the same language from the same file
+
+- **ID**: UT-SET-031
+- **観点**: 冪等性
+- **実行手段**: junit
+- **理由**: -
+
+### Summary
+
+The value is persisted in the file, not held in the repository object (the batch worker, a separate object, reads it once per run).
+
+### Preconditions
+
+- Two repositories over stores created for the same file (the first store is closed before the second is opened, as in UT-SET-012)
+
+### Input
+
+- `saveLanguage(JA)` on the first; `currentLanguage()` on the second
+
+### Expected result
+
+- `JA`

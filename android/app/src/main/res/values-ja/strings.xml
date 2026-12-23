@@ -1,0 +1,5 @@
+<resources>
+    <!-- Japanese text of the batch progress notification (O-06). app_name and batch_title are not translated. -->
+    <string name="batch_progress">写真を分類しています（%1$d / %2$d）</string>
+    <string name="batch_channel_name">一括処理の進捗</string>
+</resources>

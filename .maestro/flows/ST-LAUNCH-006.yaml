@@ -11,8 +11,7 @@ onFlowComplete:
 # 事前準備なし（写真不要）。
 # 機内モードで再起動するとデバッグビルドは Metro に届かない恐れがあるため、
 # 先にバンドルを読み込んだ状態（初回起動）を作ってから機内モードにする。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/check-home-then-model.yaml
 
 # 機内モードにして、アプリを完全終了 → 再起動

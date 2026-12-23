@@ -1,0 +1,16 @@
+appId: com.snapsort
+---
+# O-06: 設定画面（表示済み）の「表示言語」で OPTION を選び、選択状態（checked）になるまで待つ。
+# 入力: OPTION = auto | ja | en（testID language-auto / language-ja / language-en）。
+# 言語の欄は保存・接続テストのボタンの下にあるため、先に lang-show-language でスクロールしてから押す
+# （保存ボタンは不要・言語は即時に切り替わる）。
+- runFlow: lang-show-language.yaml
+- tapOn:
+    id: language-${OPTION}
+# 言語の切り替えで画面が描き直され、言語の欄が画面外へずれるので、もう一度表示してから確認する
+- runFlow: lang-show-language.yaml
+- extendedWaitUntil:
+    visible:
+      id: language-${OPTION}
+      checked: true
+    timeout: 10000

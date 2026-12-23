@@ -9,7 +9,6 @@ tags:
 # 前提の「ST-CAM-012 の直後（1 回拒否）」はこのフロー内で作る。
 # 後始末: scripts/snap-files.sh expect 1（run-case.sh が実行）。
 - launchApp:
-    clearState: true
     permissions:
       all: unset
 - runFlow: ../subflows/setup-camera.yaml

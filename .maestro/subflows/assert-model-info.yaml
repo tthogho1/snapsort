@@ -2,6 +2,18 @@ appId: com.snapsort
 ---
 # 設定画面の「モデル情報」欄が正常表示（実値）であることを確認する共通手順。
 # 前提: 設定画面を表示している。基準値は同梱の model.json / labels.txt（yolo26n-coco@1、80 クラス）。
+# O-06 で表示言語の欄が保存ボタンの下（モデル情報の上）に入り、モデル情報はさらに 1 つ下になった。
+# scrollUntilVisible の中央からのスワイプが画面を動かさないことがあったため（ST-LAUNCH-001）、
+# 右端（95%）からのスワイプで先に動かす。確認内容（下の assert）は変えない。
+- repeat:
+    while:
+      notVisible:
+        id: model-info
+    times: 12
+    commands:
+      - swipe:
+          start: 95%, 80%
+          end: 95%, 30%
 - scrollUntilVisible:
     element:
       id: model-info

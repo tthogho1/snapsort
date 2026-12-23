@@ -5,9 +5,8 @@ tags:
   - camera
 ---
 # 事前準備: scripts/prepare-case.sh ST-CAM-003。カメラの権限は許可済み（Maestro 既定の全許可）。
-# 対象フォルダも S3 設定も入れない（clearState のまま）。
-- launchApp:
-    clearState: true
+# 対象フォルダも S3 設定も入れない（runner のデータ消去のまま）。
+- launchApp
 - runFlow: ../subflows/wait-ready.yaml
 
 - tapOn:

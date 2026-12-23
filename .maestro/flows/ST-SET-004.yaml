@@ -6,8 +6,7 @@ tags:
 ---
 # 事前準備: scripts/prepare-case.sh ST-SET-004（Pictures/snapsort-test を作る）。
 # 仕様の手順 4（未設定の状態から）を先に、手順 1-3（設定済みの状態から）を後に行う（クリア状態から始めるため）。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/wait-ready.yaml
 - runFlow: ../subflows/goto-settings.yaml
 

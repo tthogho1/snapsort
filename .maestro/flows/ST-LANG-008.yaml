@@ -1,0 +1,63 @@
+appId: com.snapsort
+name: ST-LANG-008 The chosen language is kept after the app is closed and opened again
+tags:
+  - system
+  - ui-language
+---
+# 実行: scripts/lang-run-case.sh ST-LANG-008（APP_LOCALE=en-US。写真は空）。
+# 制約: 「開き直して最初から日本語で、英語を経由しない」ことは起動直後の 1 コマを捉えられないため、
+#   ホームが表示された時点（start-button 表示後）の言語で確認する。
+- launchApp
+- runFlow: ../subflows/setup-camera.yaml
+
+# 手順 1: 日本語にする
+- tapOn:
+    id: tab-settings
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 10000
+- runFlow:
+    file: ../subflows/lang-choose.yaml
+    env:
+      OPTION: ja
+- assertVisible: "表示言語"
+
+# 手順 2-3: アプリを完全に終了して開き直す。日本語で開く
+- runFlow: ../subflows/lang-restart.yaml
+- assertVisible: "ホーム"
+- assertVisible: "カメラ"
+- assertVisible: "設定"
+- assertVisible:
+    id: start-button
+    text: "処理を開始"
+- runFlow: ../subflows/lang-assert-no-english.yaml
+- takeScreenshot: ST-LANG-008_JA
+
+# 手順 4: 設定で「日本語」が選択
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow: ../subflows/lang-show-language.yaml
+- assertVisible:
+    id: language-ja
+    checked: true
+
+# 手順 5: English にして、開き直す。英語で開く
+- runFlow:
+    file: ../subflows/lang-choose.yaml
+    env:
+      OPTION: en
+- assertVisible: "Language"
+- runFlow: ../subflows/lang-restart.yaml
+- assertVisible: "Home"
+- assertVisible: "Camera"
+- assertVisible: "Settings"
+- assertVisible:
+    id: start-button
+    text: "Start processing"
+- runFlow: ../subflows/lang-assert-no-japanese.yaml
+- runFlow: ../subflows/goto-settings.yaml
+- runFlow: ../subflows/lang-show-language.yaml
+- assertVisible:
+    id: language-en
+    checked: true
+- takeScreenshot: ST-LANG-008_END

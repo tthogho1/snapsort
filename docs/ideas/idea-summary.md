@@ -1,98 +1,98 @@
-# snapsort アイデアサマリー
+# snapsort Idea Summary
 
-作成日: 2026-12-05
-フェーズ: 1（アイデア検討）
+Created: 2026-12-05
+Phase: 1 (idea exploration)
 
-## 1. 背景・動機
+## 1. Background and motivation
 
-- 端末内の写真を、写っている内容ごとに分類して整理したい。
-- 手作業での仕分けをなくし、アプリが自動で分類・保存先への振り分けまで行うようにしたい。
+- We want to sort and organize the photos on the device by what they show.
+- We want to eliminate manual sorting, so that the app automatically classifies photos and routes them to their destination.
 
-## 2. 目的
+## 2. Goals
 
-- 写真を 1 枚ごとに端末上の YOLO で分類し、分類ラベル名の S3 フォルダへ自動送信する。
-- 将来、独自に学習したモデルに差し替えれば、自分で決めたカテゴリで分類できるようにする。
+- Classify each photo with YOLO on the device and automatically send it to the S3 folder named after its classification label.
+- In the future, allow classification into categories of our own choosing by swapping in a custom-trained model.
 
-## 3. ターゲットユーザー・利用シーン
+## 3. Target users and usage scenarios
 
-- 利用者：アプリをインストールした複数の人（本人以外も使う）。
-- ログインはない。誰がアップロードしたかは区別しない。
-- 利用シーン
-  - 端末内の指定フォルダにたまった写真を、アプリから処理を開始してまとめて分類・送信する。
-  - アプリで写真を撮影し、対象フォルダに保存する。分類・送信は次回の一括処理で行う。
+- Users: multiple people who install the app (not only the owner).
+- There is no login. The app does not distinguish who uploaded a photo.
+- Usage scenarios
+  - The user starts processing from the app to classify and send, in one go, the photos that have accumulated in a specified folder on the device.
+  - The user takes photos with the app and saves them to the target folder. Classification and sending happen in the next batch run.
 
-## 4. 主要機能のアイデア
+## 4. Main feature ideas
 
-### 4.1 必須機能（MVP）
+### 4.1 Required features (MVP)
 
-| No | 機能 | 内容 |
+| No | Feature | Description |
 |---|---|---|
-| 1 | 対象フォルダの設定 | 設定画面で、分類対象にする端末内のフォルダをユーザーが選ぶ |
-| 2 | フォルダ一括処理 | アプリから処理を開始すると、対象フォルダ内の**未処理の写真**を順に分類・送信する |
-| 3 | カメラ撮影 | アプリ内で撮影し、対象フォルダに保存する。分類・送信はその場では行わず、次回の一括処理で行う |
-| 4 | 写真の分類 | 端末上の YOLO（LiteRT）で推論する。写真 1 枚につきラベルを 1 つ決める |
-| 5 | ラベルの決定ルール | 検出された物体のうち、**信頼度が最も高い物体**のラベルを採用する |
-| 6 | 未検出時の扱い | 物体が検出されなければ `unknown` に分類する |
-| 7 | S3 への自動送信 | 分類後、確認操作なしで送信する。元の写真は加工しない |
-| 8 | 振り分け先 | 全員共有のラベル別フォルダに保存する（例：`{basePrefix}/dog/xxx.jpg`、`{basePrefix}/unknown/xxx.jpg`） |
-| 9 | 処理済みの記録 | 処理済みの写真をアプリで記録し、二重に送らない |
-| 10 | S3 設定画面 | スマホアプリ内の設定画面で、S3 の接続先（リージョン、バケット、ベースフォルダ、Cognito ID プール ID など）を設定する |
+| 1 | Target folder setting | On the settings screen, the user chooses the folder on the device to classify |
+| 2 | Folder batch processing | When processing is started from the app, the **unprocessed photos** in the target folder are classified and sent one by one |
+| 3 | Camera capture | Photos are taken in the app and saved to the target folder. They are not classified or sent on the spot, but in the next batch run |
+| 4 | Photo classification | Inference runs on the device with YOLO (LiteRT). One label is decided per photo |
+| 5 | Label decision rule | Among the detected objects, the label of the **object with the highest confidence** is used |
+| 6 | Handling when nothing is detected | If no object is detected, the photo is classified as `unknown` |
+| 7 | Automatic sending to S3 | After classification, the photo is sent without any confirmation step. The original photo is not modified |
+| 8 | Destination | Photos are saved to per-label folders shared by everyone (e.g. `{basePrefix}/dog/xxx.jpg`, `{basePrefix}/unknown/xxx.jpg`) |
+| 9 | Record of processed photos | The app records processed photos so they are not sent twice |
+| 10 | S3 settings screen | On the settings screen in the smartphone app, the user configures the S3 destination (region, bucket, base folder, Cognito identity pool ID, etc.) |
 
-### 4.2 あると嬉しい機能（将来）
+### 4.2 Nice-to-have features (future)
 
-- 独自学習モデルへの差し替え（モデルファイルとラベル一覧を入れ替えると、独自カテゴリで分類できる）。
-- 処理状況・送信結果の一覧表示、失敗分の再送。
-- 信頼度のしきい値を設定で変えられる。
+- Swapping in a custom-trained model (replacing the model file and the label list allows classification into custom categories).
+- A list view of processing status and send results, and resending of failed photos.
+- The confidence threshold can be changed in the settings.
 
-## 5. 制約・前提
+## 5. Constraints and assumptions
 
-### 5.1 技術
+### 5.1 Technology
 
-- 対象 OS：Android のみ。
-- 技術スタック：React Native + TypeScript（UI）／Kotlin ネイティブモジュール（CameraX・LiteRT）。
-- 推論は端末上で行う（オフラインでも分類できる。送信にはネットワークが必要）。
-- モデル：最初は YOLO 標準モデル（COCO 80 クラス）。モデルとラベル一覧は差し替えられる設計にする。
+- Target OS: Android only.
+- Tech stack: React Native + TypeScript (UI) / Kotlin native module (CameraX, LiteRT).
+- Inference runs on the device (classification works offline; sending requires a network connection).
+- Model: initially the standard YOLO model (COCO, 80 classes). The design allows the model and the label list to be replaced.
 
-### 5.2 写真の扱い
+### 5.2 Photo handling
 
-- 端末内の写真は**削除しない**。
-- 写真の加工（切り出し・リサイズした画像の送信など）はしない。元の写真をそのまま送る。
+- Photos on the device are **not deleted**.
+- Photos are not modified (e.g. no sending of cropped or resized images). The original photo is sent as is.
 
-### 5.3 認証・セキュリティ
+### 5.3 Authentication and security
 
-- ログイン機能はない。
-- S3 への送信権限は **Cognito ID プールのゲストアクセス（未認証 ID）** で受け取る。
-  - 短時間だけ有効な一時的な権限を自動で取得する。
-  - IAM ロールでは、指定したベースフォルダへの `s3:PutObject` だけを許可する。
-- アプリに AWS の固定アクセスキーを入れない。
-- S3 バケットは非公開にする（Block Public Access を有効にする）。
-- 専用のバックエンドサーバーは作らない。
+- There is no login feature.
+- Permission to send to S3 is obtained through **Cognito identity pool guest access (unauthenticated identities)**.
+  - Temporary credentials valid for only a short time are obtained automatically.
+  - The IAM role allows only `s3:PutObject` on the specified base folder.
+- No fixed AWS access keys are embedded in the app.
+- The S3 bucket is private (Block Public Access is enabled).
+- No dedicated backend server is built.
 
-### 5.4 期間・予算
+### 5.4 Schedule and budget
 
-- 期限は特にない。まず「フォルダ処理／撮影 → 分類 → 自動送信」の一連を最小構成で完成させる。
-- AWS の費用は低めに抑える（サーバーレス構成。常時動くサーバーは持たない）。
+- There is no particular deadline. First, complete the end-to-end flow "folder processing / capture → classification → automatic sending" with a minimal setup.
+- Keep AWS costs low (serverless setup; no always-on servers).
 
-## 6. 既存資料との差分
+## 6. Differences from existing material
 
-`doc/Below is a practical **functional and te.md`（初期のたたき台）との主な違いは次のとおり。
+The main differences from `doc/Below is a practical **functional and te.md` (the initial rough draft) are as follows.
 
-| 項目 | たたき台 | 本サマリー（確定方針） |
+| Item | Rough draft | This summary (agreed direction) |
 |---|---|---|
-| 処理内容 | 物体ごとに切り出して別画像にする | 写真 1 枚を分類するだけ。元の写真を送る |
-| 写真の入口 | ギャラリー選択・カメラ | 設定で選んだフォルダ・カメラ（ギャラリー選択はない） |
-| S3 のパス | `uploads/{userId}/{sessionId}/...` | `{basePrefix}/{label}/{ファイル名}`（全員共有） |
-| 認証 | ログイン＋バックエンドで署名付き URL を発行 | ログインなし。Cognito ID プールのゲストアクセス |
-| 管理画面 | 管理者向けの管理ページ | スマホアプリ内の設定画面 |
+| Processing | Crop each object into a separate image | Only classify each photo. Send the original photo |
+| Photo sources | Gallery selection, camera | The folder chosen in settings, camera (no gallery selection) |
+| S3 path | `uploads/{userId}/{sessionId}/...` | `{basePrefix}/{label}/{fileName}` (shared by everyone) |
+| Authentication | Login + backend issues presigned URLs | No login. Cognito identity pool guest access |
+| Admin screen | Admin page for administrators | Settings screen in the smartphone app |
 
-たたき台のうち、LiteRT による推論方針、S3 バケットを非公開にする方針、送信失敗時のリトライ方針は参考として引き継ぐ。
+From the rough draft, the following are carried over as references: the approach of inference with LiteRT, keeping the S3 bucket private, and the retry policy for failed sends.
 
-## 7. 要件定義で詰める論点
+## 7. Points to settle in requirements definition
 
-- S3 上のファイル名の付け方。別の端末から同じ名前の写真が送られた場合の衝突をどう避けるか（例：日時や一意の ID を付ける）。
-- 対象とする画像の形式（JPEG／PNG／HEIC など）と、サブフォルダも対象にするか。
-- 信頼度のしきい値の初期値（例：0.5 未満は `unknown` にする）。
-- 送信に失敗したとき・オフラインのときの扱い（リトライ回数、次回処理時に再送するか）。
-- 処理中の進捗表示と、途中で止める機能が必要か。
-- 撮影した写真のファイル名の付け方（保存先は対象フォルダで確定）。
-- 設定画面の入力項目と、その入力チェックの内容。
+- How to name files on S3. How to avoid collisions when photos with the same name are sent from different devices (e.g. add a date/time or a unique ID).
+- Which image formats to support (JPEG / PNG / HEIC, etc.), and whether subfolders are included.
+- The initial value of the confidence threshold (e.g. below 0.5 is classified as `unknown`).
+- How to handle send failures and offline conditions (number of retries, whether to resend in the next run).
+- Whether progress display during processing and a way to stop midway are needed.
+- How to name captured photos (the save location is fixed as the target folder).
+- The input fields on the settings screen and their validation rules.

@@ -1,0 +1,43 @@
+appId: com.snapsort
+---
+# configure-valid.yaml の言語指定版（元は保存メッセージが「設定を保存しました」固定）。
+# 対象フォルダ（Pictures/snapsort-test）と検証用の S3 設定を保存し、ホーム画面へ戻る。
+# 入力: SAVED_TEXT（Settings saved / 設定を保存しました）。環境変数: REGION, BUCKET, BASE_PREFIX, POOL_ID。
+- runFlow: goto-settings.yaml
+- runFlow:
+    file: pick-folder.yaml
+    env:
+      PARENT_DIR: Pictures
+      FOLDER_NAME: snapsort-test
+- runFlow:
+    file: lang-set-field.yaml
+    env:
+      FIELD_ID: input-region
+      VALUE: ${REGION}
+- runFlow:
+    file: lang-set-field.yaml
+    env:
+      FIELD_ID: input-bucket
+      VALUE: ${BUCKET}
+- runFlow:
+    file: lang-set-field.yaml
+    env:
+      FIELD_ID: input-prefix
+      VALUE: ${BASE_PREFIX}
+- runFlow:
+    file: lang-set-field.yaml
+    env:
+      FIELD_ID: input-pool
+      VALUE: ${POOL_ID}
+# キーボードを閉じる（しきい値の数字を 1 回押す。hideKeyboard は使わない）
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: threshold-value
+- tapOn:
+    id: threshold-value
+- runFlow: tap-save.yaml
+- extendedWaitUntil:
+    visible: ${SAVED_TEXT}
+    timeout: 10000
+- runFlow: goto-home.yaml

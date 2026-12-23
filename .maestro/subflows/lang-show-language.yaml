@@ -1,0 +1,9 @@
+appId: com.snapsort
+---
+# O-06: 設定画面で「表示言語」の欄（タイトルと 3 つの選択肢）を画面に出す。
+# 言語の欄は保存・接続テストのボタンの下、モデル情報の上にあるため、スクロールが要る。
+# language-auto を画面中央に寄せる（上に接続テストのボタン、下にモデル情報が見える）。
+- runFlow:
+    file: scroll-to.yaml
+    env:
+      TARGET_ID: language-auto

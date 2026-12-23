@@ -11,8 +11,7 @@ tags:
 # 戻った直後のグレー表示（準備前は押せない）は、エミュレータでは再起動が速く観測できないため
 # このフローでは確認しない（結合テスト IT-CAM-049・052 で担保）。
 # 「数秒待つ」「10 秒ほど待つ」は ST-CAM-016・017 と同じく waitForAnimationToEnd で代える。
-- launchApp:
-    clearState: true
+- launchApp
 - runFlow: ../subflows/setup-camera.yaml
 - tapOn:
     id: tab-camera

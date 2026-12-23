@@ -11,7 +11,6 @@ tags:
 # 通知の権限は「未設定」で起動する。拒否後の「処理中です」「進捗」は 3 枚だと一瞬のため、
 # 最後まで進んで結果が出ること（と、拒否を理由とするエラーが出ないこと）で確認する。
 - launchApp:
-    clearState: true
     permissions:
       all: unset
 - runFlow: ../subflows/wait-ready.yaml
